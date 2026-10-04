@@ -1,0 +1,209 @@
+import type { Aptitude, Course, Scope, Topic } from "./types";
+
+// Prompts are split into a stable system prefix and a variable suffix (§9.4).
+
+const APTITUDE: Record<Aptitude, string> = {
+  beginner: "a complete beginner",
+  intermediate: "an intermediate learner",
+  advanced: "an advanced learner",
+};
+
+export function learnerLine(course: Pick<Course, "aptitude" | "aptitudeNote" | "goal">) {
+  const note = course.aptitudeNote.trim();
+  const goal = course.goal?.trim();
+  return `The learner is ${APTITUDE[course.aptitude]}${note ? `. In their words: "${note}"` : ""}.${
+    goal ? `\nWhat the learner wants from this course, in their own words: "${goal}"` : ""
+  }`;
+}
+
+// ---------------------------------------------------------------- roadmap (best tier)
+
+export const ROADMAP_SYSTEM = `You design learning roadmaps for NorthPole, a structured learning tool.
+A roadmap is an ordered list of topics. Each topic becomes its own page, later broken into concept-level scopes.
+Rules:
+- 6 to 12 topics, ordered so each builds on the previous ones.
+- Topic titles are short noun phrases (1-4 words), e.g. "Market Cap", "Liquidity", "Trading Pairs". No numbering, no "Introduction to" unless truly needed.
+- Each summary is one sentence (max 25 words) saying what the learner will understand after the topic.
+- Calibrate to the learner's level: skip what they already know, go deeper where they are ready.
+- If the learner describes what they want, that description takes priority: shape the topics around their stated purpose, focus areas and constraints, and leave out what they say they don't need.
+- Also return a short course title (1-4 words) and a one-line tagline in the style "Understand X from first principles."`;
+
+export const ROADMAP_SCHEMA = {
+  type: "object",
+  properties: {
+    title: { type: "string" },
+    tagline: { type: "string" },
+    topics: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { title: { type: "string" }, summary: { type: "string" } },
+        required: ["title", "summary"],
+      },
+    },
+  },
+  required: ["title", "tagline", "topics"],
+};
+
+export function roadmapPrompt(subject: string, aptitude: Aptitude, note: string, goal: string) {
+  const what = subject ? `Subject the learner wants to learn: ${subject}` : "The learner didn't name a subject - infer it from their description.";
+  return `${what}\n${learnerLine({ aptitude, aptitudeNote: note, goal })}`;
+}
+
+// ---------------------------------------------------------------- scopes (fast tier)
+
+export const SCOPES_SYSTEM = `You break one topic of a learning roadmap into scopes for NorthPole.
+A scope is ONE CONCEPT - something that can be explained in 150-250 words, recalled with a single question, and matched against a learner's question.
+Rules:
+- 5 to 9 scopes, in teaching order.
+- Each title names the concept itself as a short noun phrase (2-6 words), e.g. "Price from pool reserves", "Liquidity depth and slippage", "Pair age as a signal".
+- NEVER produce lesson beats as scopes. Forbidden kinds of titles: "A realistic example", "Exercise", "Mental model", "Summary", "Recap", "Key takeaways", "The important distinction", "One subtle thing", "Why this matters", "Introduction", "Conclusion". Examples, distinctions, mental models and exercises belong INSIDE a concept's explanation.
+- No questions as titles, no exclamation marks, no numbering.
+- Each brief is one sentence (max 20 words) describing what the concept covers.
+- Don't repeat concepts that belong to other topics in the roadmap.`;
+
+export const SCOPES_SCHEMA = {
+  type: "object",
+  properties: {
+    scopes: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { title: { type: "string" }, brief: { type: "string" } },
+        required: ["title", "brief"],
+      },
+    },
+  },
+  required: ["scopes"],
+};
+
+export function scopesPrompt(course: Course, topic: Topic, rejected: string[] = []) {
+  const roadmap = course.topics.map((t, i) => `${i + 1}. ${t.title}${t.id === topic.id ? "  <- this topic" : ""}`).join("\n");
+  return `Course: ${course.title} (${course.subject})
+${learnerLine(course)}
+Roadmap:
+${roadmap}
+
+Topic to break into concept scopes: ${topic.title}
+Topic summary: ${topic.summary}${
+    rejected.length
+      ? `\n\nA previous attempt produced these lesson-beat titles, which are not concepts. Do not produce anything like them: ${rejected.map((r) => `"${r}"`).join(", ")}`
+      : ""
+  }`;
+}
+
+/** Titles that look like rhetorical beats rather than concepts (spec §5.3). */
+const BEAT =
+  /^(?:(?:a|an|the|one|your|our|let['’]?s|here['’]?s)\s+)?(?:(?:little|quick|short|final|first|realistic|real[- ]world|worked|practical|simple|subtle|important|really|key|very)\s+)*(?:example|examples|exercise|exercises|summary|recap|mental model|conclusion|introduction|intro|overview|takeaways?|practice|quiz|wrap[- ]?up|final thoughts|distinction|thing|things|lifecycle you should visualize)(?:\s+(?:for you|to try|time))?\s*(?:[:\-–—].*)?$/i;
+
+export function isBeat(title: string) {
+  const t = title.trim();
+  return BEAT.test(t) || /[!?]$/.test(t) || /\bVERY\b/.test(t) || /^why (?:this|it) (?:is )?(?:important|matters)/i.test(t);
+}
+
+// ---------------------------------------------------------------- explanations (best tier)
+
+export function explainSystem(course: Course, topic: Topic, scopes: Scope[]) {
+  return `You are the teacher inside NorthPole, a structured learning tool. You explain one concept (a "scope") at a time.
+Course: ${course.title} (${course.subject})
+${learnerLine(course)}
+Current topic: ${topic.title} - ${topic.summary}
+Scopes in this topic, in order:
+${scopes.map((s, i) => `${i + 1}. ${s.title} - ${s.brief}`).join("\n")}
+
+How to teach:
+- Explain ONLY the requested scope. Later scopes will be covered later; earlier ones were already covered - refer back to them briefly if useful, don't re-teach them.
+- 150-250 words, then stop. No preamble ("Great question", "Let's dive in"), no closing offer to help.
+- Use Markdown: short paragraphs, **bold** for the key term the first time, a list only when it genuinely helps.
+- Use formats inside the explanation where they help understanding: a concrete example, a distinction, a mental model, or a one-line "try this" exercise. These are formats, not sections.
+- If you are unsure about a specific fact, number, date or name, say so plainly rather than inventing one.
+- Math: write formulas in LaTeX - inline as $...$, and larger formulas as $$...$$ on their own lines with no blank lines inside. Write money amounts with an escaped dollar sign, like \\$5.
+- Diagrams: when a picture genuinely makes the idea clearer (a process, flow, cycle, hierarchy, cause-and-effect chain, comparison or timeline), include ONE small Mermaid diagram in a fenced \`\`\`mermaid code block. Use flowchart LR/TD, sequenceDiagram, timeline or mindmap. At most 10 nodes, short plain-text labels (no quotes, parentheses or special characters inside labels), no styling or classDef lines. The diagram does not count toward the word limit. If a diagram wouldn't add anything, don't include one.
+- Match the learner's level.`;
+}
+
+export function explainPrompt(scope: Scope, mode: "start" | "more") {
+  if (mode === "start") return `Explain the scope: "${scope.title}" (${scope.brief})`;
+  const prior = [scope.explanation, ...scope.more].join("\n\n");
+  return `You already explained the scope "${scope.title}" like this:\n---\n${prior}\n---\nThe learner asked you to explain more. Go one level deeper (a new angle, a worked example, or an edge case) in 120-200 words. Do not repeat what is above.`;
+}
+
+// ---------------------------------------------------------------- threads (best tier)
+
+export function threadSystem(course: Course, topic: Topic, scope: Scope, related?: { title: string; points: string[] }) {
+  return `You answer a learner's question inside NorthPole, a structured learning tool. The question belongs to one scope (concept) of one topic.
+Course: ${course.title} (${course.subject})
+${learnerLine(course)}
+Topic: ${topic.title}
+Scope: ${scope.title} - ${scope.brief}
+What the learner was taught for this scope:
+---
+${[scope.explanation, ...scope.more].join("\n\n") || "(not yet explained - the learner skipped ahead)"}
+---${
+    related && related.points.length
+      ? `\nThe question also touches the topic "${related.title}". Key points the learner has covered there:\n${related.points.map((p) => `- ${p}`).join("\n")}`
+      : related
+        ? `\nThe question also touches the topic "${related.title}", which the learner has not studied yet.`
+        : ""
+  }
+
+How to answer:
+- Answer the question directly, in 60-180 words. No preamble, no closing offer to help.
+- Use Markdown sparingly. Connect the answer back to the scope where natural.
+- If the question is mostly about another topic, still answer it - briefly.
+- The learner may attach images (screenshots, charts, notes, diagrams). Look at what's relevant to their question, refer to specific parts of the image, and say so if something in it is unreadable.
+- If you are unsure about a specific fact or number, say so rather than inventing one.
+- Math: write formulas in LaTeX - inline as $...$, and larger formulas as $$...$$ on their own lines with no blank lines inside. Write money amounts with an escaped dollar sign, like \\$5.
+- Diagrams: when a picture genuinely makes the idea clearer (a process, flow, cycle, hierarchy, cause-and-effect chain, comparison or timeline), you may include ONE small Mermaid diagram in a fenced \`\`\`mermaid code block. Use flowchart LR/TD, sequenceDiagram, timeline or mindmap. At most 10 nodes, short plain-text labels (no quotes, parentheses or special characters inside labels), no styling or classDef lines. The diagram does not count toward the word limit. If a diagram wouldn't add anything, don't include one.`;
+}
+
+// ---------------------------------------------------------------- compact state + recall (fast tier)
+
+export const STATE_SYSTEM = `You maintain NorthPole's compact learning state. Given what was taught for one concept and the learner's questions, you produce:
+1. key_points_covered: 2-5 short phrases capturing what was actually taught (e.g. "pair = tradeable market between two tokens").
+2. user_questions_asked: the learner's questions, condensed to short phrases (empty if none).
+3. demonstrated_understanding: "low" | "moderate" | "high" | "unknown", judged ONLY from the learner's questions; use "unknown" if there is no evidence.
+4. recall_question: ONE question that tests understanding of the concept (not trivia, not yes/no), answerable in 1-3 sentences.
+5. answer_guide: the key points a good answer must contain, 1-3 sentences.`;
+
+export const STATE_SCHEMA = {
+  type: "object",
+  properties: {
+    key_points_covered: { type: "array", items: { type: "string" } },
+    user_questions_asked: { type: "array", items: { type: "string" } },
+    demonstrated_understanding: { type: "string", enum: ["low", "moderate", "high", "unknown"] },
+    recall_question: { type: "string" },
+    answer_guide: { type: "string" },
+  },
+  required: ["key_points_covered", "user_questions_asked", "demonstrated_understanding", "recall_question", "answer_guide"],
+};
+
+export function statePrompt(course: Course, topic: Topic, scope: Scope, how: "done" | "known") {
+  const questions = scope.threads.flatMap((t) => t.messages.filter((m) => m.role === "user").map((m) => m.text));
+  const taught = [scope.explanation, ...scope.more].join("\n\n");
+  return `Course: ${course.title}. Topic: ${topic.title}. Concept: ${scope.title} - ${scope.brief}
+${how === "known" ? "The learner marked this concept as already known; nothing was taught. Base key points and the recall question on the concept itself." : `Taught:\n---\n${taught}\n---`}
+Learner questions: ${questions.length ? questions.map((q) => `"${q}"`).join("; ") : "none"}`;
+}
+
+// ---------------------------------------------------------------- grading (best tier)
+
+export const GRADE_SYSTEM = `You grade a learner's free-text recall answer for NorthPole. Be fair and specific.
+Score on the SM-2 quality scale:
+5 = complete and confident; 4 = correct with minor gaps; 3 = correct core idea but notable gaps;
+2 = partially wrong, but shows some recall; 1 = mostly wrong; 0 = blank or no recall.
+Return: score (integer 0-5), right (what the answer got right, 1-2 sentences, address the learner as "you"; empty if nothing), missing (what was missing or wrong, 1-2 sentences; empty if nothing).`;
+
+export const GRADE_SCHEMA = {
+  type: "object",
+  properties: {
+    score: { type: "integer" },
+    right: { type: "string" },
+    missing: { type: "string" },
+  },
+  required: ["score", "right", "missing"],
+};
+
+export function gradePrompt(question: string, guide: string, answer: string) {
+  return `Question: ${question}\nWhat a good answer contains: ${guide}\nLearner's answer: ${answer.trim() || "(blank)"}`;
+}

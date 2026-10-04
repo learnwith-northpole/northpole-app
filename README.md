@@ -1,36 +1,51 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# NorthPole
 
-## Getting Started
+A structured learning tool: AI conversations disappear, knowledge shouldn't.
+This is the founder dogfooding build of the MVP described in `NorthPole.docx` (v1.1).
 
-First, run the development server:
+## Run it
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+cp .env.example .env.local   # then paste your Gemini API key
+npm install
+npm run dev                  # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Without `GEMINI_API_KEY` (or `GEMINI_API_KEYS`) the app runs in **demo mode** with placeholder content, so you can click through every flow.
+For rigorous testing without hitting quota walls, configure multiple API keys from 2-3 Google accounts using `GEMINI_API_KEYS="key1,key2,key3"` in `.env.local`. NorthPole automatically rotates requests across keys and fails over instantly if an account hits its daily or RPM limit.
+Model IDs live in `.env.local` (`NORTHPOLE_MODEL_FAST/BEST/EMBED`); if a banner says a model isn't available, check
+https://ai.google.dev/gemini-api/docs/models and update them.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Accounts and data (Supabase)
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Each user signs up with email + password and only ever sees their own courses.
 
-## Learn More
+1. Create a project at [supabase.com](https://supabase.com).
+2. **SQL Editor** → run `supabase/migrations/0001_init.sql`, then `0002_thread_images.sql`. These create the
+   tables, the private image bucket, and the row-level security policies that keep every account's data private.
+3. **Project Settings → API Keys**: copy the project URL and the publishable key into `.env.local`
+   (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`).
+4. **Authentication → URL Configuration**: Site URL `http://localhost:3000`; add
+   `http://localhost:3000/auth/confirm` (and your deployed URL's `/auth/confirm` later) to Redirect URLs.
+5. Optional - **Sign in with Google**: in Google Cloud Console create an OAuth client (Web application) with
+   redirect URI `https://<project-ref>.supabase.co/auth/v1/callback`, then paste its client ID and secret into
+   **Authentication → Sign In / Providers → Google**.
+6. Optional - **Branded emails**: paste `supabase/templates/confirm-signup.html` into
+   **Authentication → Emails → Templates → Confirm signup**. A custom sender name needs your own SMTP
+   (**Authentication → Emails → SMTP Settings**); Gmail with an app password works for small tests.
+7. Restart `npm run dev`, create your account, and use **Import** on the dashboard to bring over
+   progress saved in `.data/northpole.json` before accounts existed.
 
-To learn more about Next.js, take a look at the following resources:
+## Where the spec lives in the code
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+| Spec | Code |
+| --- | --- |
+| Data model: Course → Topic → Scope → Thread, Connections, RecallCards (§3) | `lib/types.ts` |
+| Prompts, concept-scope validation (§5.3) | `lib/prompts.ts` |
+| Model tiering + demo mode (§9.3) | `lib/ai.ts`, `lib/gemini.ts` |
+| SM-2 scheduling (§9.9) | `lib/sm2.ts` |
+| "What's next" priority queue (§6) | `lib/progress.ts` |
+| Routing by embeddings → Connections (§5.1, §5.4) | `app/api/courses/.../threads/route.ts` |
+| Topic page (§4.4) | `components/topic/` |
+| Design language (§13) | `app/globals.css` |
+| Storage, auth, row-level security | `lib/store.ts`, `lib/supabase/`, `proxy.ts`, `supabase/migrations/` |
