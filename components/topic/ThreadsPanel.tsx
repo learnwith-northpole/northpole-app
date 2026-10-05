@@ -9,6 +9,19 @@ import { useConfirm } from "../ConfirmDialog";
 import { ErrorNote, Label } from "../ui";
 import { uploadImage } from "@/lib/uploads";
 import { AttachButton, AttachmentPreviews, DropZone, ThreadImages, useAttachments, useWindowFileDrag } from "./Attachments";
+import {
+  CameraIcon,
+  CommandMenu,
+  POLAROID,
+  PolaroidChip,
+  PolaroidDeveloping,
+  PolaroidPrint,
+  RealFigure,
+  isCommandPrefix,
+  parsePolaroid,
+  usePolaroidQuota,
+  type Quota,
+} from "./Polaroid";
 
 type Outgoing = { files: File[]; previews: string[] };
 const NONE: Outgoing = { files: [], previews: [] };
@@ -20,6 +33,28 @@ interface Pending {
   routing: RoutingSuggestion | null;
   /** Local previews of images being sent with the question. */
   previews: string[];
+  /** A @polaroid image is being generated. */
+  polaroid?: boolean;
+}
+
+/** Inserts the @polaroid command at the start of a draft (keeps what was typed). */
+const withPolaroid = (d: string) => (parsePolaroid(d) !== null ? d : `${POLAROID} ${d.trim()}`.trimEnd() + " ");
+
+function PolaroidButton({ onClick, disabled, small }: { onClick: () => void; disabled?: boolean; small?: boolean }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      aria-label="Generate an image (@polaroid)"
+      title="Generate an image (@polaroid)"
+      className={`flex shrink-0 items-center justify-center rounded-[6px] text-muted hover:bg-[#efede7] hover:text-ink disabled:opacity-40 cursor-pointer disabled:cursor-default ${
+        small ? "h-8 w-8" : "h-7 w-7"
+      }`}
+    >
+      <CameraIcon />
+    </button>
+  );
 }
 
 /**
@@ -47,6 +82,22 @@ export function ThreadsPanel({
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const composer = useAttachments();
+  const [quota, setQuota] = usePolaroidQuota();
+  const [menuDismissed, setMenuDismissed] = useState(false);
+  const draftBox = useRef<HTMLTextAreaElement>(null);
+  const polaroidMode = parsePolaroid(draft) !== null;
+  const showMenu = isCommandPrefix(draft) && !menuDismissed;
+  const polaroidBlocked = !!quota && (!quota.configured || quota.remaining === 0);
+
+  function pickPolaroid() {
+    setDraft((d) => (isCommandPrefix(d) ? `${POLAROID} ` : withPolaroid(d)));
+    setMenuDismissed(false);
+    requestAnimationFrame(() => {
+      const el = draftBox.current;
+      el?.focus();
+      el?.setSelectionRange(el.value.length, el.value.length);
+    });
+  }
   const draggingFiles = useWindowFileDrag();
   const listEnd = useRef<HTMLDivElement>(null);
   const [confirm, confirmDialog] = useConfirm();
@@ -56,7 +107,32 @@ export function ThreadsPanel({
     if (focusThreadId) document.getElementById(`thread-${focusThreadId}`)?.scrollIntoView({ block: "center" });
   }, [focusThreadId]);
 
+  /** @polaroid: generate an image in a new or existing thread. */
+  async function develop(request: string, threadId: string | null) {
+    if (pending) return;
+    setError(null);
+    setPending({ threadId, question: `${POLAROID} ${request}`.trim(), text: "", routing: null, previews: [], polaroid: true });
+    if (!threadId) {
+      setOpen(new Set());
+      setTimeout(() => listEnd.current?.scrollIntoView({ block: "end", behavior: "smooth" }), 0);
+    }
+    try {
+      const r = await api<{ threadId: string; remaining: number; limit: number }>(`${base}/polaroid`, { body: { threadId, request } });
+      setQuota((q) => (q ? { ...q, remaining: r.remaining, limit: r.limit } : q));
+      setOpen(new Set([r.threadId]));
+      await onChanged();
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      setError(message);
+      if (/polaroids for today/.test(message)) setQuota((q) => (q ? { ...q, remaining: 0 } : q));
+    } finally {
+      setPending(null);
+    }
+  }
+
   async function ask(question: string, threadId: string | null, outgoing: Outgoing = NONE) {
+    const request = parsePolaroid(question);
+    if (request !== null) return develop(request, threadId);
     if ((!question.trim() && !outgoing.files.length) || pending) return;
     setError(null);
     setPending({ threadId, question, text: "", routing: null, previews: outgoing.previews });
@@ -131,6 +207,7 @@ export function ThreadsPanel({
               highlight={t.id === focusThreadId}
               onToggle={() => toggle(t.id)}
               pending={pending?.threadId === t.id ? pending : null}
+              quota={quota}
               busy={!!pending}
               onFollowUp={(q, att) => ask(q, t.id, att)}
               onAct={(a, to) => act(t.id, a, to)}
@@ -140,7 +217,7 @@ export function ThreadsPanel({
           {pending && !pending.threadId && (
             <div className="border-t border-line py-3">
               <Question text={pending.question} previews={pending.previews} />
-              <Answer text={pending.text} streaming />
+              {pending.polaroid ? <PolaroidDeveloping /> : <Answer text={pending.text} streaming />}
             </div>
           )}
           <div ref={listEnd} />
@@ -181,8 +258,10 @@ export function ThreadsPanel({
           e.preventDefault();
           if (!draft.trim() && !composer.items.length) return;
           const q = draft;
+          if (polaroidMode && polaroidBlocked) return;
           setDraft("");
-          ask(q, null, composer.take());
+          // Polaroids are generated from the description; attachments stay for the next question.
+          ask(q, null, polaroidMode ? NONE : composer.take());
         }}
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => {
@@ -190,33 +269,49 @@ export function ThreadsPanel({
           composer.add(e.dataTransfer.files);
         }}
       >
+        {showMenu && <CommandMenu quota={quota} onPick={pickPolaroid} />}
+        {polaroidMode && <PolaroidChip quota={quota} />}
         <AttachmentPreviews items={composer.items} onRemove={composer.remove} />
         {composer.error && <div className="mt-1 text-[12px] text-error">{composer.error}</div>}
         <textarea
+          ref={draftBox}
           onPaste={composer.onPaste}
           value={draft}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            if (!isCommandPrefix(e.target.value)) setMenuDismissed(false);
+          }}
           onKeyDown={(e) => {
+            if (showMenu && (e.key === "Tab" || e.key === "Enter")) {
+              e.preventDefault();
+              pickPolaroid();
+              return;
+            }
+            if (showMenu && e.key === "Escape") {
+              setMenuDismissed(true);
+              return;
+            }
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
               e.currentTarget.form?.requestSubmit();
             }
           }}
           rows={2}
-          placeholder={`Ask about ${scope.title}…`}
+          placeholder={`Ask about ${scope.title}… or type @polaroid for an image`}
           className={`w-full resize-none bg-transparent text-[14.5px] leading-relaxed outline-none placeholder:text-[#a3a19b] ${composer.items.length ? "mt-2" : ""}`}
         />
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-1.5">
             <AttachButton onFiles={composer.add} disabled={!!pending || composer.full} />
-            <span className="truncate text-[11.5px] text-muted">Enter to ask · Shift+Enter for a new line · paste a screenshot</span>
+            <PolaroidButton onClick={pickPolaroid} disabled={!!pending} />
+            <span className="truncate text-[11.5px] text-muted">Enter to ask · Shift+Enter for a new line · @polaroid for an image</span>
           </div>
           <button
             type="submit"
-            disabled={(!draft.trim() && !composer.items.length) || !!pending}
-            className="rounded-[6px] px-2 py-1 text-[13px] font-medium text-accent hover:bg-accent-light/50 disabled:opacity-40 cursor-pointer disabled:cursor-default"
+            disabled={(!draft.trim() && !composer.items.length) || !!pending || (polaroidMode && polaroidBlocked)}
+            className="shrink-0 rounded-[6px] px-2 py-1 text-[13px] font-medium text-accent hover:bg-accent-light/50 disabled:opacity-40 cursor-pointer disabled:cursor-default"
           >
-            New thread →
+            {polaroidMode ? "Develop polaroid →" : "New thread →"}
           </button>
         </div>
       </form>
@@ -256,6 +351,7 @@ function ThreadItem({
   highlight,
   onToggle,
   pending,
+  quota,
   busy,
   onFollowUp,
   onAct,
@@ -268,6 +364,7 @@ function ThreadItem({
   highlight: boolean;
   onToggle: () => void;
   pending: Pending | null;
+  quota: Quota | null;
   busy: boolean;
   onFollowUp: (q: string, attachments: Outgoing) => void;
   onAct: (a: "connect" | "dismiss" | "disconnect", toTopicId?: string) => void;
@@ -288,7 +385,18 @@ function ThreadItem({
         <span className={`mt-[3px] text-[10px] text-muted transition-transform ${open ? "rotate-90" : ""}`} aria-hidden>
           ▶
         </span>
-        <span className={`min-w-0 flex-1 text-[14px] leading-snug ${open ? "text-ink font-medium" : "text-ink"}`}>{first?.text}</span>
+        <span className={`min-w-0 flex-1 text-[14px] leading-snug ${open ? "text-ink font-medium" : "text-ink"}`}>
+          {first && parsePolaroid(first.text) !== null ? (
+            <span className="inline-flex items-baseline gap-1.5">
+              <span className="relative top-[2px] text-accent">
+                <CameraIcon size={14} />
+              </span>
+              {parsePolaroid(first.text) || "Illustrate this concept"}
+            </span>
+          ) : (
+            first?.text
+          )}
+        </span>
         {!open && (replies > 0 || r?.status === "connected" || imageCount > 0) && (
           <span className="shrink-0 text-[11.5px] text-muted">
             {r?.status === "connected" ? "↔ " : ""}
@@ -310,6 +418,11 @@ function ThreadItem({
               <div key={i} className="mt-5">
                 <Question text={m.text} images={m.images} />
               </div>
+            ) : m.generated && m.images?.[0] ? (
+              <div key={i}>
+                <PolaroidPrint path={m.images[0]} caption={m.text} />
+                {m.figure && <RealFigure figure={m.figure} />}
+              </div>
             ) : (
               <Answer key={i} text={m.text} />
             ),
@@ -319,7 +432,7 @@ function ThreadItem({
               <div className="mt-5">
                 <Question text={pending.question} previews={pending.previews} />
               </div>
-              <Answer text={pending.text} streaming />
+              {pending.polaroid ? <PolaroidDeveloping /> : <Answer text={pending.text} streaming />}
             </>
           )}
 
@@ -356,10 +469,13 @@ function ThreadItem({
             onSubmit={(e) => {
               e.preventDefault();
               if (!follow.trim() && !followAtt.items.length) return;
-              onFollowUp(follow, followAtt.take());
+              const polaroid = parsePolaroid(follow) !== null;
+              if (polaroid && quota && (!quota.configured || quota.remaining === 0)) return;
+              onFollowUp(follow, polaroid ? NONE : followAtt.take());
               setFollow("");
             }}
           >
+            {parsePolaroid(follow) !== null && <PolaroidChip quota={quota} />}
             <AttachmentPreviews items={followAtt.items} onRemove={followAtt.remove} />
             {followAtt.error && <div className="mt-1 text-[12px] text-error">{followAtt.error}</div>}
             <div className={`flex items-center gap-1 ${followAtt.items.length ? "mt-2" : ""}`}>
@@ -368,10 +484,11 @@ function ThreadItem({
                 onChange={(e) => setFollow(e.target.value)}
                 onPaste={followAtt.onPaste}
                 disabled={busy}
-                placeholder="Follow up in this thread…"
+                placeholder="Follow up, or @polaroid for an image…"
                 className="h-8 min-w-0 flex-1 rounded-[6px] border border-line bg-surface px-2.5 text-[13px] outline-none focus:border-accent disabled:opacity-60"
               />
               <AttachButton small onFiles={followAtt.add} disabled={busy || followAtt.full} />
+              <PolaroidButton small onClick={() => setFollow(withPolaroid)} disabled={busy} />
             </div>
           </form>
 

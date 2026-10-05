@@ -44,6 +44,43 @@ export async function suggestWikiTitles(course: Course, topic: Topic, scope: Sco
   }
 }
 
+export interface ImagePlan {
+  kind: "depiction" | "illustration";
+  prompt: string;
+  caption: string;
+  commonsQuery: string;
+  refuse: boolean;
+  reason: string;
+}
+
+/**
+ * Turns a @polaroid request plus learning context into an image prompt.
+ * Best tier: a vague prompt is the main cause of inaccurate images, and this
+ * call is tiny next to the image itself.
+ */
+export async function planImage(course: Course, topic: Topic, scope: Scope, recent: string[], request: string): Promise<ImagePlan> {
+  if (G.demoMode()) {
+    return {
+      kind: "illustration",
+      prompt: `Editorial illustration explaining ${scope.title} as a simple visual metaphor, warm off-white background, forest green and amber accents, no text, no labels`,
+      caption: `A visual metaphor for ${scope.title.toLowerCase()}.`,
+      commonsQuery: "",
+      refuse: false,
+      reason: "",
+    };
+  }
+  type R = Partial<Omit<ImagePlan, "commonsQuery">> & { commons_query?: string };
+  const r = await G.generateJSON<R>("best", P.POLAROID_SYSTEM, P.polaroidPrompt(course, topic, scope, recent, request), P.POLAROID_SCHEMA);
+  return {
+    kind: r.kind === "depiction" ? "depiction" : "illustration",
+    prompt: (r.prompt ?? "").trim(),
+    caption: (r.caption ?? "").trim(),
+    commonsQuery: (r.commons_query ?? "").trim(),
+    refuse: !!r.refuse,
+    reason: (r.reason ?? "").trim(),
+  };
+}
+
 export function streamExplanation(course: Course, topic: Topic, scope: Scope, mode: "start" | "more", sources: Source[] = []) {
   if (G.demoMode()) return demo.stream(demo.explanation(topic, scope, mode));
   return G.streamText("best", P.explainSystem(course, topic, topic.scopes ?? [], sources), [
@@ -70,7 +107,7 @@ export function streamThreadAnswer(
     thread.messages.map((m) => ({
       role: m.role,
       text: m.text,
-      images: m.images?.flatMap((path) => images?.get(path) ?? []),
+      images: m.role === "user" ? m.images?.flatMap((path) => images?.get(path) ?? []) : undefined,
     })),
   );
 }

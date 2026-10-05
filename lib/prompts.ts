@@ -115,6 +115,61 @@ export function wikiPrompt(course: Course, topic: Topic, scope: Scope) {
   return `Course: ${course.subject}. Topic: ${topic.title}. Concept: ${scope.title} - ${scope.brief}`;
 }
 
+// ---------------------------------------------------------------- @polaroid image prompts (fast tier)
+
+export const POLAROID_SYSTEM = `You write prompts for a text-to-image model (FLUX) inside NorthPole, a learning tool. The image must help the learner understand what they're studying - accuracy beats prettiness.
+
+First decide the kind of image:
+- "depiction": the learner wants to see something real with a correct appearance or layout - an experimental setup, apparatus, instrument, machine, organism, anatomy, place, historical scene, physical process.
+- "illustration": the learner wants a visual metaphor or mood for an abstract idea (e.g. "liquidity as water in a pool").
+
+For a depiction, write a literal, visual description (60-110 words):
+- Focus on the 2-4 parts that define the thing; leave out supporting hardware (mounts, lenses, cables) unless the learner asks for it.
+- Lead with the most important feature, and state critical counts twice in different words (e.g. "a black plate with exactly two slits - a pair of thin parallel vertical slits, side by side").
+- No measurements or numbers in units (mm, m, nm): image models ignore them and they crowd out what matters. Describe sizes visually instead ("very narrow", "close together").
+- State the spatial layout in order and the viewpoint (e.g. "from left to right: ... ; seen from a three-quarter side view, components well separated on an optical bench").
+- Show the result the setup produces, described visually (e.g. "on the white screen: a row of alternating bright red and dark vertical stripes, brightest in the centre").
+- Use the facts in the reference material and what was taught; never invent parts that aren't there.
+- Style: clean scientific illustration like a modern textbook figure, plain light background, physically correct colours (e.g. a red laser beam), sharp focus. Do NOT use a brand colour palette.
+
+For an illustration, write 50-90 words: one clear scene or visual metaphor grounded in what was taught. Style: clean editorial illustration, soft natural light, muted palette of warm off-white with deep forest green and amber accents - unless the learner asks for another style.
+
+Always: the image must contain NO text, letters, numbers, labels, logos or watermarks (image models render text badly); end the prompt with "no text, no labels". No real identifiable people or brand logos - use generic stand-ins.
+
+Return JSON with:
+- kind: "depiction" or "illustration".
+- prompt: the image prompt.
+- caption: one sentence (max 22 words) telling the learner what the image shows and how it connects to the concept.
+- commons_query: for a depiction, 2-6 words to search Wikimedia Commons for a real diagram or photo of the same thing (e.g. "Young double slit experiment"); for an illustration, "".
+- refuse: true only if the request is sexual, hateful, graphically violent, depicts real identifiable people, or is otherwise unsafe; otherwise false.
+- reason: if refuse is true, a short, friendly explanation; otherwise "".`;
+
+export const POLAROID_SCHEMA = {
+  type: "object",
+  properties: {
+    kind: { type: "string", enum: ["depiction", "illustration"] },
+    prompt: { type: "string" },
+    caption: { type: "string" },
+    commons_query: { type: "string" },
+    refuse: { type: "boolean" },
+    reason: { type: "string" },
+  },
+  required: ["kind", "prompt", "caption", "commons_query", "refuse", "reason"],
+};
+
+export function polaroidPrompt(course: Course, topic: Topic, scope: Scope, recent: string[], request: string) {
+  const taught = [scope.explanation, ...scope.more].join("\n\n").slice(0, 1500);
+  const refs = (scope.sources ?? []).map((s) => `- ${s.title}: ${s.snippet.slice(0, 500)}`).join("\n");
+  return `Course: ${course.title} (${course.subject})
+Topic: ${topic.title}
+Concept: ${scope.title} - ${scope.brief}
+What was taught:
+---
+${taught || "(not yet explained)"}
+---${refs ? `\nReference material (Wikipedia):\n${refs}` : ""}${recent.length ? `\nRecent thread messages:\n${recent.map((m) => `- ${m}`).join("\n")}` : ""}
+Learner's image request: ${request || "Illustrate this concept."}`;
+}
+
 // ---------------------------------------------------------------- explanations (best tier)
 
 function sourcesBlock(sources: Source[]) {

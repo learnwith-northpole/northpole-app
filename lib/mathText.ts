@@ -8,6 +8,9 @@
 const CURRENCY = /(^|[\s(])\$(?=\d[\d,]*(?:\.\d+)?(?:[KMBkmb]|bn)?(?:[\s,.;:!?)%]|$))/gm;
 
 function fix(s: string): string {
+  // Models often emit narrow/no-break spaces and non-breaking hyphens; KaTeX has
+  // no font metrics for them inside formulas (console: "No character metrics").
+  s = s.replace(/[\u00A0\u2007\u2009\u202F]/g, " ").replace(/\u2011/g, "-");
   s = s.replace(/\\\[([\s\S]+?)\\\]/g, (_, m: string) => `$$${m}$$`);
   s = s.replace(/\\\(([\s\S]+?)\\\)/g, (_, m: string) => `$${m.trim()}$`);
   s = s.replace(/\$\$([\s\S]+?)\$\$/g, (_, m: string) => `\n\n$$\n${m.replace(/\n\s*\n/g, "\n").trim()}\n$$\n\n`);
@@ -16,7 +19,7 @@ function fix(s: string): string {
 }
 
 export function normalizeMath(md: string): string {
-  if (!md.includes("$") && !md.includes("\\[") && !md.includes("\\(")) return md;
+  if (!md.includes("$") && !md.includes("\\[") && !md.includes("\\(")) return md.replace(/\u2011/g, "-");
   // Odd indexes are fenced code blocks (including one still streaming in).
   return md
     .split(/(```[\s\S]*?(?:```|$))/g)

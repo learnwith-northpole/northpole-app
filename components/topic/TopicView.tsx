@@ -10,7 +10,7 @@ import { Markdown } from "../Markdown";
 import { Button, ErrorNote, Label, Spinner } from "../ui";
 import { useCourse } from "../useCourse";
 import { ScopeTimeline } from "./ScopeTimeline";
-import { References } from "./References";
+import { References, WikiFigure } from "./References";
 import { ThreadsPanel } from "./ThreadsPanel";
 
 /**
@@ -242,6 +242,7 @@ export function TopicView({
                         citations={stream?.sources ?? scope.sources}
                       />
                     </div>
+                    {!stream && <WikiFigure scope={scope} />}
 
                     {scope.more.map((m, i) => (
                       <div key={i} className="mt-8 border-t border-line pt-6">

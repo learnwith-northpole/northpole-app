@@ -78,7 +78,8 @@ export async function POST(req: Request, ctx: RouteContext<"/api/courses/[course
     const related = thread.routing?.status !== "dismissed" ? relatedContext(findCourse(db, courseId), thread.routing?.topicId) : undefined;
 
     // Vision: send the thread's most recent images (the model accepts at most 3 per request).
-    const recent = thread.messages.flatMap((m) => m.images ?? []).slice(-MAX_IMAGES);
+    // Only the learner's own uploads go to the vision model, not generated polaroids.
+    const recent = thread.messages.flatMap((m) => (m.role === "user" ? (m.images ?? []) : [])).slice(-MAX_IMAGES);
     const files = await downloadImages(recent);
     const images = new Map(recent.map((path, i) => [path, files[i]]));
 

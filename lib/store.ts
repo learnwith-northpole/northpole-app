@@ -209,6 +209,30 @@ export async function removeImages(paths: string[]) {
   if (error) console.error("[northpole] image clean-up failed", error.message);
 }
 
+// ---------------------------------------------------------------- generated images (@polaroid)
+
+const startOfUtcDay = () => new Date(new Date().toISOString().slice(0, 10) + "T00:00:00Z").toISOString();
+
+/** How many images this user has generated today (UTC), for the daily limit. */
+export async function imagesGeneratedToday(): Promise<number> {
+  const sb = await session();
+  const res = await sb.from("generated_images").select("id", { count: "exact", head: true }).gte("created_at", startOfUtcDay());
+  if (res.error) throw new Error(`Database error: ${res.error.message}`);
+  return res.count ?? 0;
+}
+
+/** Stores a generated image in the user's private folder and records it against today's limit. */
+export async function saveGeneratedImage(bytes: Buffer, mime: string, courseId: string, prompt: string): Promise<string> {
+  const sb = await session();
+  const { data } = await sb.auth.getClaims();
+  const ext = mime === "image/jpeg" ? "jpg" : mime === "image/webp" ? "webp" : "png";
+  const path = `${data!.claims.sub}/gen-${crypto.randomUUID()}.${ext}`;
+  const up = await sb.storage.from(IMAGE_BUCKET).upload(path, bytes, { contentType: mime });
+  if (up.error) throw new Error(`Couldn't store the image: ${up.error.message}`);
+  check(await sb.from("generated_images").insert({ course_id: courseId, path, prompt }));
+  return path;
+}
+
 export function imagesIn(threads: { messages: { images?: string[] }[] }[]) {
   return threads.flatMap((t) => t.messages.flatMap((m) => m.images ?? []));
 }

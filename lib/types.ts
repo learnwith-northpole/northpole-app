@@ -16,6 +16,10 @@ export interface Message {
   role: "user" | "model";
   text: string;
   at: string;
+  /** Model message whose image was generated with @polaroid (AI illustration). */
+  generated?: boolean;
+  /** A real, accurate figure found for a @polaroid request (Wikimedia Commons). */
+  figure?: Figure;
   /** Storage paths ("<user id>/<file>") of images attached to a question. */
   images?: string[];
 }
@@ -40,6 +44,19 @@ export interface Source {
   title: string;
   url: string;
   snippet: string;
+  /** The article's lead image (hosted by Wikimedia), when it has one. */
+  image?: { url: string; width: number; height: number };
+}
+
+/** A real image from Wikimedia Commons, with what its license requires us to show. */
+export interface Figure {
+  url: string;
+  width: number;
+  height: number;
+  title: string;
+  pageUrl: string;
+  license: string;
+  author: string;
 }
 
 /** A YouTube video explaining the scope's concept. */

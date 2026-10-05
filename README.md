@@ -21,7 +21,7 @@ https://ai.google.dev/gemini-api/docs/models and update them.
 Each user signs up with email + password and only ever sees their own courses.
 
 1. Create a project at [supabase.com](https://supabase.com).
-2. **SQL Editor** → run `supabase/migrations/0001_init.sql`, then `0002_thread_images.sql`. These create the
+2. **SQL Editor** → run `supabase/migrations/0001_init.sql`, then `0002_thread_images.sql`, then `0003_generated_images.sql`. These create the
    tables, the private image bucket, and the row-level security policies that keep every account's data private.
 3. **Project Settings → API Keys**: copy the project URL and the publishable key into `.env.local`
    (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`).
