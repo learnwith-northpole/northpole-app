@@ -1,6 +1,7 @@
 "use client";
 
 import "katex/dist/katex.min.css";
+import { useMemo } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
@@ -33,7 +34,10 @@ export function Markdown({
   /** Sources the text may cite as [n]; matching markers render as source chips. */
   citations?: Source[];
 }) {
-  const components: Components = {
+  // Memoized: a new components object on every render makes React remount custom
+  // blocks (diagrams flickered on each keystroke in the thread composer).
+  const components = useMemo<Components>(
+    () => ({
     a({ href, children }) {
       const cite = href?.startsWith("#cite-") ? citations?.find((s) => `#cite-${s.n}` === href) : undefined;
       if (cite)
@@ -59,7 +63,9 @@ export function Markdown({
       if (isMermaid(cls)) return <Diagram code={String(children).trim()} streaming={streaming} />;
       return <code className={cls}>{children}</code>;
     },
-  };
+    }),
+    [citations, streaming],
+  );
   return (
     <div className={`prose-np ${className}`}>
       <ReactMarkdown

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 // Full-screen image preview that grows out of its thumbnail and collapses back
@@ -20,14 +20,15 @@ interface Box {
   height: number;
 }
 
-/** Where the image ends up: fitted inside the viewport, centered. */
-function finalBox(natW: number, natH: number): Box {
+/** Where the image ends up: fitted inside the viewport, centered (above the toolbar, if any). */
+function finalBox(natW: number, natH: number, maxScale: number, toolbar: boolean): Box {
   const maxW = window.innerWidth * 0.9;
-  const maxH = window.innerHeight * 0.86;
-  const s = Math.min(maxW / natW, maxH / natH, 1.5);
+  const maxH = window.innerHeight * (toolbar ? 0.76 : 0.86);
+  const s = Math.min(maxW / natW, maxH / natH, maxScale);
   const width = natW * s;
   const height = natH * s;
-  return { left: (window.innerWidth - width) / 2, top: (window.innerHeight - height) / 2, width, height };
+  const top = (window.innerHeight - height) / 2 - (toolbar ? 32 : 0);
+  return { left: (window.innerWidth - width) / 2, top, width, height };
 }
 
 /**
@@ -55,6 +56,9 @@ export function Lightbox({
   natural,
   origin,
   onClosed,
+  maxScale = 1.5,
+  imageStyle,
+  toolbar,
 }: {
   src: string;
   alt: string;
@@ -62,11 +66,17 @@ export function Lightbox({
   /** The thumbnail it opens from. The caller hides it while open, so the image appears to lift out of it. */
   origin: HTMLElement;
   onClosed: () => void;
+  /** Upper zoom limit; vector images (diagrams) can go higher without blurring. */
+  maxScale?: number;
+  /** Extra styles for the image, e.g. a white backing for transparent diagrams. */
+  imageStyle?: CSSProperties;
+  /** Controls shown under the image (e.g. download options). */
+  toolbar?: ReactNode;
 }) {
   const img = useRef<HTMLImageElement>(null);
   const backdrop = useRef<HTMLDivElement>(null);
   const closing = useRef(false);
-  const [box, setBox] = useState(() => finalBox(natural.width, natural.height));
+  const [box, setBox] = useState(() => finalBox(natural.width, natural.height, maxScale, !!toolbar));
   const reduced = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   // Open: start as the thumbnail, grow into place.
@@ -103,14 +113,14 @@ export function Lightbox({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
-    const onResize = () => setBox(finalBox(natural.width, natural.height));
+    const onResize = () => setBox(finalBox(natural.width, natural.height, maxScale, !!toolbar));
     window.addEventListener("keydown", onKey);
     window.addEventListener("resize", onResize);
     return () => {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("resize", onResize);
     };
-  }, [close, natural.width, natural.height]);
+  }, [close, natural.width, natural.height, maxScale, toolbar]);
 
   return createPortal(
     <div className="fixed inset-0 z-[70]" role="dialog" aria-modal aria-label="Image preview">
@@ -130,9 +140,11 @@ export function Lightbox({
           borderRadius: FULL_RADIUS,
           transformOrigin: "center center",
           willChange: "transform, clip-path",
+          ...imageStyle,
         }}
         draggable={false}
       />
+      {toolbar && <div className="np-modal-in absolute inset-x-0 bottom-6 flex justify-center px-4">{toolbar}</div>}
       <button
         onClick={close}
         aria-label="Close preview"
