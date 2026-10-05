@@ -34,6 +34,22 @@ export interface Thread {
   routing?: RoutingSuggestion;
 }
 
+/** A real reference the model was given and may cite as [n]. */
+export interface Source {
+  n: number;
+  title: string;
+  url: string;
+  snippet: string;
+}
+
+/** A YouTube video explaining the scope's concept. */
+export interface Video {
+  id: string;
+  title: string;
+  channel: string;
+  thumbnail: string;
+}
+
 /** A scope is one concept (spec §5.3). */
 export interface Scope {
   id: string;
@@ -45,6 +61,10 @@ export interface Scope {
   more: string[];
   threads: Thread[];
   state?: CompactState;
+  /** Sources given to the model when it explained this scope (cited inline as [n]). */
+  sources?: Source[];
+  /** Videos found for this scope; undefined = not looked up yet. */
+  videos?: Video[];
 }
 
 export interface Topic {

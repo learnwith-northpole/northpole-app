@@ -1,7 +1,7 @@
 import "server-only";
 import * as G from "./gemini";
 import * as P from "./prompts";
-import type { Aptitude, CompactState, Course, Scope, Thread, Topic } from "./types";
+import type { Aptitude, CompactState, Course, Scope, Source, Thread, Topic } from "./types";
 
 // One function per call type in the model-tiering table (spec §9.3).
 // In demo mode (no GEMINI_API_KEY) each returns canned output so the whole
@@ -33,9 +33,20 @@ export async function generateScopes(course: Course, topic: Topic): Promise<{ ti
   return clean;
 }
 
-export function streamExplanation(course: Course, topic: Topic, scope: Scope, mode: "start" | "more") {
+/** Fast tier: exact Wikipedia article titles for a concept; verified against Wikipedia by the caller. */
+export async function suggestWikiTitles(course: Course, topic: Topic, scope: Scope): Promise<string[]> {
+  if (G.demoMode()) return [];
+  try {
+    const r = await G.generateJSON<{ titles?: string[] }>("fast", P.WIKI_SYSTEM, P.wikiPrompt(course, topic, scope), P.WIKI_SCHEMA);
+    return (r.titles ?? []).filter((t) => typeof t === "string" && t.trim()).slice(0, 4);
+  } catch {
+    return []; // falls back to full-text search
+  }
+}
+
+export function streamExplanation(course: Course, topic: Topic, scope: Scope, mode: "start" | "more", sources: Source[] = []) {
   if (G.demoMode()) return demo.stream(demo.explanation(topic, scope, mode));
-  return G.streamText("best", P.explainSystem(course, topic, topic.scopes ?? []), [
+  return G.streamText("best", P.explainSystem(course, topic, topic.scopes ?? [], sources), [
     { role: "user", text: P.explainPrompt(scope, mode) },
   ]);
 }

@@ -28,7 +28,7 @@ export async function api<T>(url: string, init?: { method?: string; body?: unkno
 }
 
 /** POSTs and reads a streamed text response, reporting the accumulated text as it grows. */
-export async function streamPost(url: string, body: unknown, onText: (text: string) => void) {
+export async function streamPost(url: string, body: unknown, onText: (text: string) => void, onResponse?: (res: Response) => void) {
   const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -39,6 +39,7 @@ export async function streamPost(url: string, body: unknown, onText: (text: stri
     const data = await res.json().catch(() => ({}));
     throw new Error(data.error ?? `Request failed (${res.status})`);
   }
+  onResponse?.(res);
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let text = "";

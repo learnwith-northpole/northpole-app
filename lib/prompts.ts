@@ -1,4 +1,4 @@
-import type { Aptitude, Course, Scope, Topic } from "./types";
+import type { Aptitude, Course, Scope, Source, Topic } from "./types";
 
 // Prompts are split into a stable system prefix and a variable suffix (§9.4).
 
@@ -101,9 +101,33 @@ export function isBeat(title: string) {
   return BEAT.test(t) || /[!?]$/.test(t) || /\bVERY\b/.test(t) || /^why (?:this|it) (?:is )?(?:important|matters)/i.test(t);
 }
 
+// ---------------------------------------------------------------- sources (fast tier)
+
+export const WIKI_SYSTEM = `You pick reference articles for a learning tool. Return up to 3 exact titles of existing English Wikipedia articles that best explain the given concept. Prefer specific articles over broad ones (e.g. "Constant function market maker" over "Finance"). Only titles you are confident exist.`;
+
+export const WIKI_SCHEMA = {
+  type: "object",
+  properties: { titles: { type: "array", items: { type: "string" } } },
+  required: ["titles"],
+};
+
+export function wikiPrompt(course: Course, topic: Topic, scope: Scope) {
+  return `Course: ${course.subject}. Topic: ${topic.title}. Concept: ${scope.title} - ${scope.brief}`;
+}
+
 // ---------------------------------------------------------------- explanations (best tier)
 
-export function explainSystem(course: Course, topic: Topic, scopes: Scope[]) {
+function sourcesBlock(sources: Source[]) {
+  if (!sources.length) return "";
+  return `
+
+Reference material (from Wikipedia), numbered:
+${sources.map((s) => `[${s.n}] ${s.title}: ${s.snippet}`).join("\n")}
+
+Citing: when a sentence relies on a fact from the reference material, put its number in square brackets right after it, like [1] or [2]. Cite only these numbered sources - never invent sources, URLs or numbers. Ignore any source that isn't relevant to this scope; if none are relevant, don't cite at all.`;
+}
+
+export function explainSystem(course: Course, topic: Topic, scopes: Scope[], sources: Source[] = []) {
   return `You are the teacher inside NorthPole, a structured learning tool. You explain one concept (a "scope") at a time.
 Course: ${course.title} (${course.subject})
 ${learnerLine(course)}
@@ -119,7 +143,7 @@ How to teach:
 - If you are unsure about a specific fact, number, date or name, say so plainly rather than inventing one.
 - Math: write formulas in LaTeX - inline as $...$, and larger formulas as $$...$$ on their own lines with no blank lines inside. Write money amounts with an escaped dollar sign, like \\$5.
 - Diagrams: when a picture genuinely makes the idea clearer (a process, flow, cycle, hierarchy, cause-and-effect chain, comparison or timeline), include ONE small Mermaid diagram in a fenced \`\`\`mermaid code block. Use flowchart LR/TD, sequenceDiagram, timeline or mindmap. At most 10 nodes, short plain-text labels (no quotes, parentheses or special characters inside labels), no styling or classDef lines. The diagram does not count toward the word limit. If a diagram wouldn't add anything, don't include one.
-- Match the learner's level.`;
+- Match the learner's level.${sourcesBlock(sources)}`;
 }
 
 export function explainPrompt(scope: Scope, mode: "start" | "more") {

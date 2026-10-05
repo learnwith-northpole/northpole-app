@@ -4,12 +4,13 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, coursePath, scopePath, streamPost } from "@/lib/client";
 import { isComplete } from "@/lib/progress";
-import type { Course, Scope } from "@/lib/types";
+import type { Course, Scope, Source } from "@/lib/types";
 import { AppShell } from "../AppShell";
 import { Markdown } from "../Markdown";
 import { Button, ErrorNote, Label, Spinner } from "../ui";
 import { useCourse } from "../useCourse";
 import { ScopeTimeline } from "./ScopeTimeline";
+import { References } from "./References";
 import { ThreadsPanel } from "./ThreadsPanel";
 
 /**
@@ -38,7 +39,7 @@ export function TopicView({
   const [picked, setIndex] = useState<number | null>(null);
   const [genError, setGenError] = useState<string | null>(null);
   const [generating, setGenerating] = useState(false);
-  const [stream, setStream] = useState<{ scopeId: string; mode: "start" | "more"; text: string } | null>(null);
+  const [stream, setStream] = useState<{ scopeId: string; mode: "start" | "more"; text: string; sources?: Source[] } | null>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
   const requested = useRef(false);
 
@@ -93,8 +94,17 @@ export function TopicView({
     setStreamError(null);
     setStream({ scopeId: scope.id, mode, text: "" });
     try {
-      const res = await streamPost(`${scopePath(courseId, topicId, scope.id)}/explain`, { mode }, (text) =>
-        setStream((s) => (s ? { ...s, text } : s)),
+      const res = await streamPost(
+        `${scopePath(courseId, topicId, scope.id)}/explain`,
+        { mode },
+        (text) => setStream((s) => (s ? { ...s, text } : s)),
+        // Sources arrive with the response headers, so citation chips work while text streams.
+        (r) => {
+          try {
+            const sources = JSON.parse(decodeURIComponent(r.headers.get("X-Sources") ?? "")) as Source[];
+            setStream((s) => (s ? { ...s, sources } : s));
+          } catch {}
+        },
       );
       if (res.error) setStreamError(res.error);
       await reload();
@@ -226,20 +236,24 @@ export function TopicView({
                     <h2 className="mt-2 font-serif text-[26px] leading-snug font-semibold">{scope.title}</h2>
 
                     <div className={`mt-5 ${stream?.mode === "start" ? "caret" : ""}`}>
-                      <Markdown text={stream?.mode === "start" ? stream.text : scope.explanation} streaming={stream?.mode === "start"} />
+                      <Markdown
+                        text={stream?.mode === "start" ? stream.text : scope.explanation}
+                        streaming={stream?.mode === "start"}
+                        citations={stream?.sources ?? scope.sources}
+                      />
                     </div>
 
                     {scope.more.map((m, i) => (
                       <div key={i} className="mt-8 border-t border-line pt-6">
                         <Label className="mb-3">Deeper</Label>
-                        <Markdown text={m} />
+                        <Markdown text={m} citations={scope.sources} />
                       </div>
                     ))}
                     {stream?.mode === "more" && (
                       <div className="mt-8 border-t border-line pt-6">
                         <Label className="mb-3">Deeper</Label>
                         <div className="caret">
-                          <Markdown text={stream.text} streaming />
+                          <Markdown text={stream.text} streaming citations={scope.sources} />
                         </div>
                       </div>
                     )}
@@ -262,6 +276,8 @@ export function TopicView({
                         )}
                       </div>
                     )}
+
+                    {!stream && scope.explanation && <References key={scope.id} course={course} topic={topic} scope={scope} />}
                   </article>
                 </section>
                 <aside className="flex min-h-[420px] flex-col border-t border-line bg-[#fbfaf7] md:min-h-0 md:w-[380px] md:shrink-0 md:border-t-0 md:border-l lg:w-[420px]">

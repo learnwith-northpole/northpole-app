@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { Button, ErrorNote, Label, Spinner } from "@/components/ui";
 import { api, relativeDay } from "@/lib/client";
+import { useLastPlace } from "@/lib/lastPlace";
 
 interface DueCard {
   id: string;
@@ -98,7 +99,8 @@ export default function ReviewPage() {
     <AppShell dueCount={cards ? remaining : undefined}>
       <div className="flex-1 overflow-y-auto">
         <div className="mx-auto max-w-2xl px-5 py-10 md:px-10 md:py-14">
-          <div className="flex items-baseline justify-between">
+          <BackLink />
+          <div className="mt-6 flex items-baseline justify-between">
             <Label>Review</Label>
             {cards && cards.length > 0 && (
               <span className="text-[12.5px] tabular-nums text-muted">
@@ -220,5 +222,18 @@ export default function ReviewPage() {
         </div>
       </div>
     </AppShell>
+  );
+}
+
+/** Back to wherever the learner came from (remembered by AppShell); Dashboard if they opened Review directly. */
+function BackLink() {
+  const place = useLastPlace();
+  return (
+    <Link
+      href={place?.href ?? "/"}
+      className="-ml-2 inline-flex items-center gap-1.5 rounded-[6px] px-2 py-1 text-[13.5px] text-muted hover:bg-[#efede7] hover:text-ink"
+    >
+      <span aria-hidden>←</span> Back to {place?.label ?? "Dashboard"}
+    </Link>
   );
 }

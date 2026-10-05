@@ -4,10 +4,10 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { useConfirm } from "@/components/ConfirmDialog";
+import { CourseCard } from "@/components/CourseCard";
 import { OnboardingModal } from "@/components/OnboardingModal";
 import { Button, ErrorNote, Label, Spinner } from "@/components/ui";
 import { api, relativeDay, type CoursesResponse } from "@/lib/client";
-import { courseProgress, resumePoint } from "@/lib/progress";
 
 export default function Dashboard() {
   const [data, setData] = useState<CoursesResponse | null>(null);
@@ -36,15 +36,13 @@ export default function Dashboard() {
   return (
     <AppShell dueCount={data?.dueCount}>
       <div className="flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-3xl px-5 py-10 md:px-10 md:py-14">
+        <div className="mx-auto max-w-4xl px-5 py-10 md:px-10 md:py-14">
           <div className="flex items-end justify-between gap-4">
             <div>
               <Label>Your learning</Label>
               <h1 className="mt-2 font-serif text-[34px] leading-tight font-semibold tracking-tight">Dashboard</h1>
             </div>
-            <Button variant="primary" onClick={() => setOnboarding(true)}>
-              New course
-            </Button>
+            <Button onClick={() => setOnboarding(true)}>+ New course</Button>
           </div>
 
           {error && (
@@ -64,48 +62,22 @@ export default function Dashboard() {
               <NextUp data={data} onNew={() => setOnboarding(true)} />
 
               <section className="mt-12">
-                <Label>Courses</Label>
-                {data.courses.length === 0 ? (
-                  <p className="mt-4 text-[15px] text-muted">
-                    Nothing yet. Start a course and NorthPole drafts a roadmap you can edit before you begin.
-                  </p>
-                ) : (
-                  <ul className="mt-3 border-t border-line">
-                    {[...data.courses].reverse().map((c) => {
-                      const pct = courseProgress(c);
-                      const resume = resumePoint(c);
-                      const href =
-                        c.status === "draft" ? `/course/${c.id}` : resume ? `/course/${c.id}/${resume.topic.id}` : `/course/${c.id}/${c.topics[0]?.id}`;
-                      return (
-                        <li key={c.id} className="group border-b border-line py-5">
-                          <div className="flex items-start justify-between gap-6">
-                            <Link href={href} className="min-w-0 flex-1">
-                              <div className="font-serif text-[21px] leading-snug font-semibold">{c.title}</div>
-                              {c.tagline && <div className="mt-0.5 text-[14px] italic text-muted font-serif">{c.tagline}</div>}
-                              {c.status === "draft" ? (
-                                <div className="mt-3 text-[13px] text-amber">Draft roadmap - review it and start the course</div>
-                              ) : (
-                                <div className="mt-3 flex items-center gap-3">
-                                  <div className="h-[3px] w-40 overflow-hidden rounded-full bg-line">
-                                    <div className="h-full bg-accent" style={{ width: `${pct}%` }} />
-                                  </div>
-                                  <span className="text-[12.5px] tabular-nums text-muted">{pct}% complete</span>
-                                  {resume && <span className="truncate text-[12.5px] text-muted">· Continue → {resume.topic.title}</span>}
-                                </div>
-                              )}
-                            </Link>
-                            <button
-                              onClick={() => remove(c.id, c.title)}
-                              className="text-[12px] text-muted opacity-0 transition-opacity hover:text-error group-hover:opacity-100 focus:opacity-100 cursor-pointer"
-                            >
-                              Delete
-                            </button>
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
+                <div className="flex items-baseline justify-between">
+                  <Label>Your courses{data.courses.length ? ` · ${data.courses.length}` : ""}</Label>
+                </div>
+                <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                  {[...data.courses].reverse().map((c) => (
+                    <CourseCard key={c.id} course={c} onDelete={() => remove(c.id, c.title)} />
+                  ))}
+                  <button
+                    onClick={() => setOnboarding(true)}
+                    className="flex min-h-[180px] flex-col items-center justify-center rounded-[10px] border border-dashed border-line text-center text-muted transition-colors hover:border-accent/50 hover:bg-accent-light/30 hover:text-accent cursor-pointer"
+                  >
+                    <span className="text-[22px] leading-none">+</span>
+                    <span className="mt-2 text-[14px] font-medium">Start a new course</span>
+                    <span className="mt-0.5 text-[12.5px]">Name a subject or describe your goal</span>
+                  </button>
+                </div>
               </section>
             </>
           )}

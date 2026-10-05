@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { resumePoint, topicState } from "@/lib/progress";
+import { rememberPlace } from "@/lib/lastPlace";
 import { createClient } from "@/lib/supabase/browser";
 import type { Course } from "@/lib/types";
 import { ReviewNudge } from "./ReviewNudge";
@@ -22,6 +23,15 @@ export function AppShell({
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const pathname = usePathname();
+  const placeLabel = course?.topics.find((t) => t.id === activeTopicId)?.title ?? (pathname === "/" ? "Dashboard" : course?.title);
+
+  // Remember where the learner is, so Review can send them back here.
+  useEffect(() => {
+    if (pathname === "/review" || !placeLabel) return;
+    rememberPlace({ href: pathname + window.location.search, label: placeLabel });
+  }, [pathname, placeLabel]);
+
   const sidebar = <Sidebar course={course} activeTopicId={activeTopicId} dueCount={dueCount} />;
 
   return (

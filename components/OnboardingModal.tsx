@@ -71,25 +71,25 @@ export function OnboardingModal({ onClose }: { onClose: () => void }) {
             <h2 id="onb-title" className="mt-2 font-serif text-[26px] font-semibold leading-tight">
               What do you want to learn today?
             </h2>
+            <label htmlFor="onb-subject" className="mt-5 block text-[13px] font-medium">
+              Subject
+            </label>
             <input
+              id="onb-subject"
               ref={input}
               value={subject}
               onChange={(e) => setSubject(e.target.value)}
               placeholder="e.g. Memecoin trading"
-              className="mt-5 h-11 w-full rounded-[6px] border border-line bg-bg px-3 text-[15px] outline-none focus:border-accent"
+              className="mt-1.5 h-11 w-full rounded-[6px] border border-line bg-bg px-3 text-[15px] outline-none focus:border-accent"
             />
 
-            <div className="mt-5 flex items-center gap-3" aria-hidden>
-              <span className="h-px flex-1 bg-line" />
-              <span className="text-[11px] uppercase tracking-[0.08em] text-muted">or</span>
-              <span className="h-px flex-1 bg-line" />
-            </div>
-
-            <label htmlFor="onb-goal" className="mt-4 block text-[14px] font-medium">
-              Explain what you want to learn
+            <label htmlFor="onb-goal" className="mt-5 flex items-center gap-2 text-[13px] font-medium">
+              Tell us more
+              <span className="rounded-[4px] bg-[#efede7] px-1.5 py-px text-[11px] font-normal text-muted">optional</span>
             </label>
-            <p className="mt-0.5 text-[12.5px] text-muted">
-              Your goal, why you&apos;re learning it, what to focus on or skip. NorthPole shapes the whole course around it.
+            <p className="mt-0.5 text-[12.5px] leading-snug text-muted">
+              Your goal, why you&apos;re learning it, what to focus on or skip - NorthPole shapes the whole course around it. A description on
+              its own is enough too; we&apos;ll name the course for you.
             </p>
             <textarea
               id="onb-goal"

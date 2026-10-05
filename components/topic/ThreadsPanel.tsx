@@ -60,6 +60,8 @@ export function ThreadsPanel({
     if ((!question.trim() && !outgoing.files.length) || pending) return;
     setError(null);
     setPending({ threadId, question, text: "", routing: null, previews: outgoing.previews });
+    // A new question collapses earlier threads so the new one has the stage.
+    if (!threadId) setOpen(new Set());
     if (!threadId) setTimeout(() => listEnd.current?.scrollIntoView({ block: "end", behavior: "smooth" }), 0);
     try {
       const images = await Promise.all(outgoing.files.map(uploadImage));
@@ -67,7 +69,7 @@ export function ThreadsPanel({
         setPending((p) => (p ? { ...p, text } : p)),
       );
       const id = res.headers.get("X-Thread-Id");
-      if (id) setOpen((o) => new Set(o).add(id));
+      if (id) setOpen(new Set([id]));
       if (res.error) setError(res.error);
       await onChanged();
     } catch (e) {
@@ -99,13 +101,8 @@ export function ThreadsPanel({
   }
 
   const incoming = connections.filter((c) => c.toTopicId === topic.id);
-  const toggle = (id: string) =>
-    setOpen((o) => {
-      const n = new Set(o);
-      if (n.has(id)) n.delete(id);
-      else n.add(id);
-      return n;
-    });
+  // Accordion: opening a thread closes the others.
+  const toggle = (id: string) => setOpen((o) => (o.has(id) ? new Set() : new Set([id])));
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
