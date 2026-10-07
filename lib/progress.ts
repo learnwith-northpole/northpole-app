@@ -2,21 +2,34 @@ import type { Course, RecallCard, Scope, Topic } from "./types";
 
 // Pure helpers shared by server and client.
 
+/** Learned: explained and moved past, or marked "I know this". */
 export const isComplete = (s: Scope) => s.status === "done" || s.status === "known";
+/** Deliberately passed over with Next, without learning it. */
+export const isSkipped = (s: Scope) => s.status === "skipped";
+/** Nothing left to do right now: learned or skipped. */
+export const isSettled = (s: Scope) => isComplete(s) || isSkipped(s);
 
-export function topicState(t: Topic): "done" | "started" | "untouched" {
+/** "skipped" = every concept settled, but some were skipped rather than learned. */
+export function topicState(t: Topic): "done" | "skipped" | "started" | "untouched" {
   if (!t.scopes || t.scopes.length === 0) return "untouched";
   if (t.scopes.every(isComplete)) return "done";
+  if (t.scopes.every(isSettled)) return "skipped";
   return t.scopes.some((s) => s.status !== "not_started") ? "started" : "untouched";
 }
 
+const finished = (t: Topic) => {
+  const state = topicState(t);
+  return state === "done" || state === "skipped";
+};
+
 /**
- * Course progress. Unexpanded topics count as one unit each, since their
- * scopes don't exist yet (lazy generation).
+ * Course progress split into learned and skipped. Unexpanded topics count as
+ * one unit each, since their scopes don't exist yet (lazy generation).
  */
-export function courseProgress(c: Course) {
+export function courseBreakdown(c: Course) {
   let total = 0,
-    done = 0;
+    done = 0,
+    skipped = 0;
   for (const t of c.topics) {
     if (!t.scopes) {
       total += 1;
@@ -24,22 +37,29 @@ export function courseProgress(c: Course) {
     }
     total += t.scopes.length;
     done += t.scopes.filter(isComplete).length;
+    skipped += t.scopes.filter(isSkipped).length;
   }
-  return total ? Math.round((done / total) * 100) : 0;
+  const pct = (n: number) => (total ? Math.round((n / total) * 100) : 0);
+  return { total, done, skipped, donePct: pct(done), skippedPct: pct(skipped) };
 }
 
-/** First topic that isn't finished, and its first unfinished scope. */
+export const courseProgress = (c: Course) => courseBreakdown(c).donePct;
+
+/** Every topic opened and every concept learned or skipped: ready to level up. */
+export const courseFinished = (c: Course) => c.status === "active" && c.topics.length > 0 && c.topics.every(finished);
+
+/** First topic that isn't finished, and its first concept still to learn (skipped ones are passed over). */
 export function resumePoint(c: Course): { topic: Topic; scope?: Scope } | null {
   if (c.lastVisited) {
     const t = c.topics.find((t) => t.id === c.lastVisited!.topicId);
-    if (t && topicState(t) !== "done") {
-      const s = t.scopes?.find((s) => s.id === c.lastVisited!.scopeId && !isComplete(s)) ?? t.scopes?.find((s) => !isComplete(s));
+    if (t && !finished(t)) {
+      const s = t.scopes?.find((s) => s.id === c.lastVisited!.scopeId && !isSettled(s)) ?? t.scopes?.find((s) => !isSettled(s));
       return { topic: t, scope: s };
     }
   }
-  const t = c.topics.find((t) => topicState(t) !== "done");
+  const t = c.topics.find((t) => !finished(t));
   if (!t) return null;
-  return { topic: t, scope: t.scopes?.find((s) => !isComplete(s)) };
+  return { topic: t, scope: t.scopes?.find((s) => !isSettled(s)) };
 }
 
 export type NextAction =

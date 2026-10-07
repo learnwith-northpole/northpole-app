@@ -19,6 +19,13 @@ export async function generateRoadmap(subject: string, aptitude: Aptitude, note:
   return { ...r, topics: r.topics.filter((t) => t.title?.trim()).slice(0, 14) };
 }
 
+/** Best tier: the next-level roadmap from a finished course's learning record. */
+export async function generateLevelUpRoadmap(course: Course, next: Aptitude, record: string): Promise<RoadmapDraft> {
+  if (G.demoMode()) return demo.roadmap(course.subject);
+  const r = await G.generateJSON<RoadmapDraft>("best", P.ROADMAP_SYSTEM, P.levelUpPrompt(course, next, record), P.ROADMAP_SCHEMA);
+  return { ...r, topics: r.topics.filter((t) => t.title?.trim()).slice(0, 14) };
+}
+
 /** Concept scopes, validated against lesson beats and regenerated once (spec §5.3). */
 export async function generateScopes(course: Course, topic: Topic): Promise<{ title: string; brief: string }[]> {
   if (G.demoMode()) return demo.scopes(topic);
@@ -139,7 +146,33 @@ export async function gradeAnswer(question: string, guide: string, answer: strin
   const r = await G.generateJSON<R>("best", P.GRADE_SYSTEM, P.gradePrompt(question, guide, answer), P.GRADE_SCHEMA);
   const right = Array.isArray(r.right) ? r.right.join("; ") : (r.right ?? "");
   const missing = Array.isArray(r.missing) ? r.missing.join("; ") : (r.missing ?? "");
-  return { score: Math.max(0, Math.min(5, Math.round(Number(r.score) || 0))), right, missing };
+  // 1-5; a blank answer is always a 1.
+  const score = answer.trim() ? Math.max(1, Math.min(5, Math.round(Number(r.score) || 1))) : 1;
+  return { score, right, missing };
+}
+
+/** Fast tier: practice questions aimed at what a weak answer missed. */
+export async function generatePracticeCards(
+  context: Parameters<typeof P.practicePrompt>[0],
+  card: { question: string; answerGuide: string },
+  answer: string,
+  missing: string,
+  count: number,
+): Promise<{ question: string; answerGuide: string; focus: string }[]> {
+  if (count <= 0) return [];
+  if (G.demoMode()) {
+    return Array.from({ length: count }, (_, i) => ({
+      question: i === 0 ? `Explain ${context.concept.toLowerCase()} in your own words, as if to a friend.` : `Give a short example where ${context.concept.toLowerCase()} matters.`,
+      answerGuide: context.brief,
+      focus: context.concept.toLowerCase(),
+    }));
+  }
+  type R = { cards?: { question?: string; answer_guide?: string; focus?: string }[] };
+  const r = await G.generateJSON<R>("fast", P.PRACTICE_SYSTEM, P.practicePrompt(context, card, answer, missing, count), P.PRACTICE_SCHEMA);
+  return (r.cards ?? [])
+    .filter((c) => c.question?.trim())
+    .slice(0, count)
+    .map((c) => ({ question: c.question!.trim(), answerGuide: (c.answer_guide ?? "").trim(), focus: (c.focus ?? "").trim() }));
 }
 
 export async function embedTexts(texts: string[]): Promise<number[][]> {
@@ -218,7 +251,7 @@ const demo = {
 
   grade(answer: string) {
     const words = answer.trim().split(/\s+/).filter(Boolean).length;
-    const score = words === 0 ? 0 : words < 6 ? 2 : words < 20 ? 3 : 4;
+    const score = words === 0 ? 1 : words < 6 ? 2 : words < 20 ? 3 : 4;
     return {
       score,
       right: words ? "You recalled the general idea of the concept." : "",

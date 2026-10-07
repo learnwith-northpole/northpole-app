@@ -32,7 +32,8 @@ export async function POST(req: Request, ctx: RouteContext<"/api/courses/[course
             if (videos) scope.videos = videos;
           }
           else scope.more.push(text);
-          if (scope.status === "not_started") scope.status = "in_progress";
+          // Starting a skipped concept un-skips it.
+          if (scope.status === "not_started" || scope.status === "skipped") scope.status = "in_progress";
           course.lastVisited = { topicId, scopeId, at: new Date().toISOString() };
         },
         { courseId },

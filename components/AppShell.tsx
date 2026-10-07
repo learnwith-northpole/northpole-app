@@ -7,8 +7,10 @@ import { resumePoint, topicState } from "@/lib/progress";
 import { rememberPlace } from "@/lib/lastPlace";
 import { createClient } from "@/lib/supabase/browser";
 import type { Course } from "@/lib/types";
+import { LevelUpButton, levelUpState } from "./LevelUp";
 import { ReviewNudge } from "./ReviewNudge";
 import { StatusBanner, Wordmark } from "./ui";
+import { identify, resetAnalytics, track } from "@/lib/analytics";
 
 /** Thin persistent sidebar (spec §4.3, §13.5); becomes a drawer on narrow screens. */
 export function AppShell({
@@ -115,11 +117,21 @@ function Sidebar({ course, activeTopicId, dueCount }: { course?: Course | null; 
                   <Link
                     href={course.status === "active" ? `/course/${course.id}/${t.id}` : `/course/${course.id}`}
                     className={`group relative flex items-baseline gap-2.5 rounded-[6px] py-1.5 pl-2 pr-2 text-[13.5px] leading-snug ${
-                      active ? "bg-accent-light/60 text-accent font-medium" : current ? "text-ink font-medium" : state === "done" ? "text-muted" : "text-[#8d8c86] hover:text-ink"
+                      active ? "bg-accent-light/60 text-accent font-medium" : current ? "text-ink font-medium" : state === "done" || state === "skipped" ? "text-muted" : "text-[#8d8c86] hover:text-ink"
                     }`}
                   >
                     <span className="w-3.5 shrink-0 text-center text-[11px]" aria-hidden>
-                      {state === "done" ? <span className="text-success">✓</span> : current ? "→" : <span className="text-[#b9b7b0]">○</span>}
+                      {state === "done" ? (
+                        <span className="text-success">✓</span>
+                      ) : state === "skipped" ? (
+                        <span className="text-warning" title="Finished, with some concepts skipped">
+                          ↷
+                        </span>
+                      ) : current ? (
+                        "→"
+                      ) : (
+                        <span className="text-[#b9b7b0]">○</span>
+                      )}
                     </span>
                     <span className="min-w-0">
                       <span className="mr-1.5 tabular-nums text-[11px] opacity-60">{String(i + 1).padStart(2, "0")}</span>
@@ -135,6 +147,13 @@ function Sidebar({ course, activeTopicId, dueCount }: { course?: Course | null; 
               Edit roadmap
             </Link>
           )}
+          {levelUpState(course) !== "none" && (
+            <div className="mx-1 mt-4 rounded-[8px] border border-amber/30 bg-[#f4efe4] px-3 py-2.5">
+              <div className="text-[12.5px] font-medium text-ink">Course complete</div>
+              <p className="mt-0.5 text-[12px] leading-snug text-muted">Go deeper without starting over - built from what you learned here.</p>
+              <LevelUpButton course={course} compact className="mt-2" />
+            </div>
+          )}
         </div>
       )}
 
@@ -149,10 +168,16 @@ function Account() {
   useEffect(() => {
     createClient()
       .auth.getUser()
-      .then(({ data }) => setEmail(data.user?.email ?? null));
+      .then(({ data }) => {
+        setEmail(data.user?.email ?? null);
+        // Analytics: count people, not browsers (account ID only, never the email).
+        if (data.user) identify(data.user.id, { signed_up_at: data.user.created_at });
+      });
   }, []);
 
   async function signOut() {
+    track("signed_out");
+    resetAnalytics();
     await createClient().auth.signOut();
     // Full page load on purpose: drops all client state tied to the old session.
     // eslint-disable-next-line @next/next/no-location-assign-relative-destination

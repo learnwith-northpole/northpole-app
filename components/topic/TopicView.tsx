@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, coursePath, scopePath, streamPost } from "@/lib/client";
-import { isComplete } from "@/lib/progress";
+import { isComplete, isSettled, isSkipped } from "@/lib/progress";
 import type { Course, Scope, Source } from "@/lib/types";
 import { AppShell } from "../AppShell";
 import { Markdown } from "../Markdown";
@@ -12,6 +12,7 @@ import { useCourse } from "../useCourse";
 import { ScopeTimeline } from "./ScopeTimeline";
 import { References, WikiFigure } from "./References";
 import { ThreadsPanel } from "./ThreadsPanel";
+import { track } from "@/lib/analytics";
 
 /**
  * Topic page (spec §4.4): heading + scope timeline fixed at the top, a
@@ -77,7 +78,7 @@ export function TopicView({
     if (!scopes || !course) return null;
     let i = initialScopeId ? scopes.findIndex((s) => s.id === initialScopeId) : -1;
     if (i < 0 && course.lastVisited?.topicId === topicId) i = scopes.findIndex((s) => s.id === course.lastVisited?.scopeId);
-    if (i < 0) i = scopes.findIndex((s) => !isComplete(s));
+    if (i < 0) i = scopes.findIndex((s) => !isSettled(s));
     return Math.max(0, i);
   }, [picked, scopes, course, initialScopeId, topicId]);
 
@@ -90,6 +91,7 @@ export function TopicView({
   }, [scope?.id, courseId, topicId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function explain(mode: "start" | "more") {
+    track(mode === "start" ? "scope_started" : "explain_more");
     if (!scope || stream) return;
     setStreamError(null);
     setStream({ scopeId: scope.id, mode, text: "" });
@@ -116,7 +118,7 @@ export function TopicView({
   }
 
   /** Writes compact state + recall card in the background (spec §5.6). */
-  function complete(s: Scope, how: "done" | "known") {
+  function complete(s: Scope, how: "done" | "known" | "skipped") {
     api<{ course: Course; dueCount: number }>(`${scopePath(courseId, topicId, s.id)}/complete`, { body: { how } }).then(
       ({ course, dueCount }) => setData((d) => (d ? { ...d, course, dueCount } : d)),
       (e) => setStreamError(`Couldn't save progress: ${e.message}`),
@@ -126,7 +128,9 @@ export function TopicView({
       if (!d) return d;
       const c = structuredClone(d.course);
       const sc = c.topics.find((t) => t.id === topicId)?.scopes?.find((x) => x.id === s.id);
-      if (sc && sc.status !== "done") sc.status = how === "done" && !sc.explanation ? "known" : how;
+      if (sc && how === "skipped") {
+        if (sc.status === "not_started") sc.status = "skipped";
+      } else if (sc && sc.status !== "done") sc.status = how === "done" && !sc.explanation ? "known" : how;
       return { ...d, course: c };
     });
   }
@@ -138,13 +142,21 @@ export function TopicView({
 
   function next() {
     if (!scope || !scopes || index === null) return;
-    if (scope.explanation && !isComplete(scope)) complete(scope, "done");
+    if (scope.explanation && !isComplete(scope)) {
+      track("scope_completed");
+      complete(scope, "done");
+    } else if (scope.status === "not_started") {
+      // Moving past a concept without starting it: shown amber, not as learned.
+      track("scope_skipped");
+      complete(scope, "skipped");
+    }
     if (index < scopes.length - 1) go(index + 1);
     else if (course && topicIndex < course.topics.length - 1) router.push(`/course/${courseId}/${course.topics[topicIndex + 1].id}`);
     else router.push("/");
   }
 
   function knowThis() {
+    track("scope_marked_known");
     if (!scope || !scopes || index === null) return;
     complete(scope, "known");
     if (index < scopes.length - 1) go(index + 1);
@@ -154,7 +166,6 @@ export function TopicView({
   const canRegenerate = !stream && !!scopes && !scopes.some((s) => s.status !== "not_started" || s.threads.length > 0);
   const lastScope = !!scopes && index === scopes.length - 1;
   const nextTopic = course && topicIndex >= 0 ? course.topics[topicIndex + 1] : undefined;
-  const pct = scopes && index !== null ? Math.round(((index + 1) / scopes.length) * 100) : 0;
 
   return (
     <AppShell course={course} activeTopicId={topicId} dueCount={data?.dueCount}>
@@ -302,17 +313,7 @@ export function TopicView({
               <Button size="sm" variant="ghost" onClick={() => go(index - 1)} disabled={index === 0}>
                 ← Previous
               </Button>
-              <div className="flex min-w-0 flex-1 items-center gap-3">
-                <div className="h-[3px] flex-1 overflow-hidden rounded-full bg-line">
-                  <div className="h-full bg-accent transition-[width] duration-300" style={{ width: `${pct}%` }} />
-                </div>
-                <span className="shrink-0 text-[12px] tabular-nums text-muted">
-                  <span className="hidden sm:inline">
-                    Scope {index + 1} of {scopes.length} ·{" "}
-                  </span>
-                  {pct}%
-                </span>
-              </div>
+              <TopicProgress scopes={scopes} index={index} />
               <Button size="sm" variant={lastScope ? "primary" : "ghost"} onClick={next} disabled={!!stream}>
                 {lastScope ? (nextTopic ? `Next topic →` : "Finish course") : "Next →"}
               </Button>
@@ -364,6 +365,37 @@ function ScopeIntro({
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+/**
+ * The topic's concepts as segments: green learned, amber skipped, dark where
+ * you are, grey not yet - so progress shows what was learned versus skipped.
+ */
+function TopicProgress({ scopes, index }: { scopes: Scope[]; index: number }) {
+  const learned = scopes.filter(isComplete).length;
+  const skipped = scopes.filter(isSkipped).length;
+  return (
+    <div className="flex min-w-0 flex-1 items-center gap-3">
+      <div className="flex h-[6px] flex-1 gap-[3px]" role="img" aria-label={`${learned} learned, ${skipped} skipped, of ${scopes.length} concepts`}>
+        {scopes.map((s, i) => (
+          <span
+            key={s.id}
+            title={`${s.title}${isComplete(s) ? " · learned" : isSkipped(s) ? " · skipped" : ""}`}
+            className={`h-full flex-1 rounded-full transition-colors duration-300 ${
+              isComplete(s) ? "bg-accent" : isSkipped(s) ? "bg-amber" : i === index ? "bg-ink/35" : "bg-line"
+            } ${i === index ? "ring-1 ring-ink/40 ring-offset-1" : ""}`}
+          />
+        ))}
+      </div>
+      <span className="shrink-0 text-[12px] tabular-nums text-muted">
+        <span className="hidden sm:inline">
+          Scope {index + 1} of {scopes.length} ·{" "}
+        </span>
+        {learned} learned
+        {skipped > 0 && <span className="text-warning"> · {skipped} skipped</span>}
+      </span>
     </div>
   );
 }

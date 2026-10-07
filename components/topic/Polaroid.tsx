@@ -21,6 +21,51 @@ export function parsePolaroid(text: string): string | null {
 /** True while the learner is typing the start of a command ("@", "@po"), to offer the menu. */
 export const isCommandPrefix = (text: string) => /^@[a-z]*$/i.test(text) && POLAROID.startsWith(text.toLowerCase());
 
+/** Inserts the @polaroid command at the start of a draft (keeps what was typed). */
+export const withPolaroid = (d: string) => (parsePolaroid(d) !== null ? d : `${POLAROID} ${d.trim()}`.trimEnd() + " ");
+
+/**
+ * Command behaviour for any text box (new question or follow-up): "@" opens
+ * the menu, Tab/Enter picks @polaroid, Esc dismisses it.
+ */
+export function useCommandInput<E extends HTMLInputElement | HTMLTextAreaElement>(value: string, setValue: (v: string) => void) {
+  const [dismissed, setDismissed] = useState(false);
+  const ref = useRef<E>(null);
+  const showMenu = isCommandPrefix(value) && !dismissed;
+
+  function pick() {
+    setValue(isCommandPrefix(value) ? `${POLAROID} ` : withPolaroid(value));
+    setDismissed(false);
+    requestAnimationFrame(() => {
+      const el = ref.current;
+      el?.focus();
+      el?.setSelectionRange(el.value.length, el.value.length);
+    });
+  }
+
+  function onChange(v: string) {
+    setValue(v);
+    if (!isCommandPrefix(v)) setDismissed(false);
+  }
+
+  /** Returns true when the key was handled by the command menu. */
+  function onKeyDown(e: React.KeyboardEvent): boolean {
+    if (!showMenu) return false;
+    if (e.key === "Tab" || e.key === "Enter") {
+      e.preventDefault();
+      pick();
+      return true;
+    }
+    if (e.key === "Escape") {
+      setDismissed(true);
+      return true;
+    }
+    return false;
+  }
+
+  return { ref, showMenu, pick, onChange, onKeyDown, polaroidMode: parsePolaroid(value) !== null };
+}
+
 export interface Quota {
   configured: boolean;
   limit: number;

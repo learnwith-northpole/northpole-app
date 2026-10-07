@@ -67,7 +67,8 @@ export function Markdown({
     [citations, streaming],
   );
   return (
-    <div className={`prose-np ${className}`}>
+    // ph-no-capture: lesson and answer text stays out of click analytics.
+    <div className={`ph-no-capture prose-np ${className}`}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath]}
         // throwOnError: a formula KaTeX can't parse shows as red source instead of breaking the answer.

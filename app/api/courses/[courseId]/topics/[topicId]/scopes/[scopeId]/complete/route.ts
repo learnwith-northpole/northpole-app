@@ -11,8 +11,22 @@ import { countDue, errorResponse, findCourse, findScope, mutate, read } from "@/
 export async function POST(req: Request, ctx: RouteContext<"/api/courses/[courseId]/topics/[topicId]/scopes/[scopeId]/complete">) {
   try {
     const { courseId, topicId, scopeId } = await ctx.params;
-    const { how } = (await req.json()) as { how: "done" | "known" };
-    if (how !== "done" && how !== "known") return Response.json({ error: "bad `how`" }, { status: 400 });
+    const { how } = (await req.json()) as { how: "done" | "known" | "skipped" };
+    if (how !== "done" && how !== "known" && how !== "skipped") return Response.json({ error: "bad `how`" }, { status: 400 });
+
+    // Skipped: passed over with Next before starting. No summary or recall card -
+    // nothing was learned. Never downgrades a concept that was started or learned.
+    if (how === "skipped") {
+      const db = await mutate(
+        (db) => {
+          const { scope } = findScope(db, courseId, topicId, scopeId);
+          if (scope.status === "not_started") scope.status = "skipped";
+          return db;
+        },
+        { courseId },
+      );
+      return Response.json({ course: findCourse(db, courseId), dueCount: await countDue() });
+    }
 
     const db0 = await read({ courseId });
     const { course, topic, scope } = findScope(db0, courseId, topicId, scopeId);

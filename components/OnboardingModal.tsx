@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/client";
 import type { Aptitude, Course } from "@/lib/types";
 import { Button, ErrorNote, Label, Spinner } from "./ui";
+import { track } from "@/lib/analytics";
 
 const LEVELS: { value: Aptitude; label: string; hint: string }[] = [
   { value: "beginner", label: "Complete beginner", hint: "Start from zero." },
@@ -38,6 +39,7 @@ export function OnboardingModal({ onClose }: { onClose: () => void }) {
     setError(null);
     try {
       const { course } = await api<{ course: Course }>("/api/courses", { body: { subject, goal, aptitude, note } });
+      track("course_created", { aptitude, has_subject: !!subject.trim(), has_goal: !!goal.trim(), topics: course.topics.length });
       router.push(`/course/${course.id}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));

@@ -50,6 +50,28 @@ export function roadmapPrompt(subject: string, aptitude: Aptitude, note: string,
   return `${what}\n${learnerLine({ aptitude, aptitudeNote: note, goal })}`;
 }
 
+export const LEVEL_NAME: Record<Aptitude, string> = { beginner: "Beginner", intermediate: "Intermediate", advanced: "Advanced" };
+
+/**
+ * Level up: the next-level roadmap, built from what the learner actually did in
+ * the previous course (covered, skipped, weak in review) - not from scratch.
+ */
+export function levelUpPrompt(course: Course, next: Aptitude, record: string) {
+  return `The learner finished the ${LEVEL_NAME[course.aptitude]} course "${course.title}" on ${course.subject} and is now moving up to ${LEVEL_NAME[next]} level.${
+    course.goal ? `\nTheir goal, in their own words: "${course.goal}"` : ""
+  }
+
+What they did in the ${LEVEL_NAME[course.aptitude]} course:
+${record}
+
+Design the ${LEVEL_NAME[next]} roadmap for the same subject:
+- Build on what they covered; do not repeat it as new topics.
+- Include topics that revisit their weak concepts at the next level of depth (these come first, where they're prerequisites).
+- Skipped concepts may be folded into later topics if they matter at this level.
+- Go meaningfully deeper: mechanisms, edge cases, quantitative reasoning, real-world application, trade-offs.
+- Also return a short course title (1-4 words, the subject only - no level word) and a one-line tagline.`;
+}
+
 // ---------------------------------------------------------------- scopes (fast tier)
 
 export const SCOPES_SYSTEM = `You break one topic of a learning roadmap into scopes for NorthPole.
@@ -267,11 +289,11 @@ Learner questions: ${questions.length ? questions.map((q) => `"${q}"`).join("; "
 
 // ---------------------------------------------------------------- grading (best tier)
 
-export const GRADE_SYSTEM = `You grade a learner's free-text recall answer for NorthPole. Be fair and specific.
-Score on the SM-2 quality scale:
+export const GRADE_SYSTEM = `You grade a learner's free-text recall answer for NorthPole. Be fair, specific and consistent - your score is final and decides what the learner reviews next.
+Score from 1 to 5:
 5 = complete and confident; 4 = correct with minor gaps; 3 = correct core idea but notable gaps;
-2 = partially wrong, but shows some recall; 1 = mostly wrong; 0 = blank or no recall.
-Return: score (integer 0-5), right (what the answer got right, 1-2 sentences, address the learner as "you"; empty if nothing), missing (what was missing or wrong, 1-2 sentences; empty if nothing).`;
+2 = partially wrong, but shows some recall; 1 = mostly wrong, blank, or "I don't remember".
+Return: score (integer 1-5), right (what the answer got right, 1-2 sentences, address the learner as "you"; empty if nothing), missing (what was missing or wrong, 1-2 sentences; empty if nothing).`;
 
 export const GRADE_SCHEMA = {
   type: "object",
@@ -282,6 +304,46 @@ export const GRADE_SCHEMA = {
   },
   required: ["score", "right", "missing"],
 };
+
+// ---------------------------------------------------------------- practice cards after weak answers (fast tier)
+
+export const PRACTICE_SYSTEM = `A learner just answered a recall question weakly in NorthPole. Write new recall questions that target exactly what they missed, so they can close the gap.
+Rules:
+- Each question approaches the gap from a different angle: explain it in their own words, apply it to a short concrete example, or contrast it with a related idea.
+- Never repeat the original question or simply rephrase it.
+- Each must be answerable in 1-3 sentences; no trivia, no yes/no.
+- focus: 2-6 words naming the gap (e.g. "why reserves set price").
+- answer_guide: the key points a good answer contains, 1-2 sentences.`;
+
+export const PRACTICE_SCHEMA = {
+  type: "object",
+  properties: {
+    cards: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { question: { type: "string" }, answer_guide: { type: "string" }, focus: { type: "string" } },
+        required: ["question", "answer_guide", "focus"],
+      },
+    },
+  },
+  required: ["cards"],
+};
+
+export function practicePrompt(
+  context: { course: string; topic: string; concept: string; brief: string; keyPoints: string[] },
+  card: { question: string; answerGuide: string },
+  answer: string,
+  missing: string,
+  count: number,
+) {
+  return `Course: ${context.course}. Topic: ${context.topic}. Concept: ${context.concept} - ${context.brief}
+${context.keyPoints.length ? `Key points taught:\n${context.keyPoints.map((p) => `- ${p}`).join("\n")}\n` : ""}Original question: ${card.question}
+What a good answer contains: ${card.answerGuide}
+The learner's answer: ${answer.trim() || "(blank)"}
+What was missing or wrong: ${missing || "(not specified)"}
+Write ${count} new question${count === 1 ? "" : "s"}.`;
+}
 
 export function gradePrompt(question: string, guide: string, answer: string) {
   return `Question: ${question}\nWhat a good answer contains: ${guide}\nLearner's answer: ${answer.trim() || "(blank)"}`;

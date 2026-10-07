@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { Mermaid } from "mermaid";
 import { Lightbox } from "./Lightbox";
+import { track } from "@/lib/analytics";
 
 // Renders ```mermaid blocks the model writes into explanations and answers.
 // Click to enlarge (same lightbox as photos) and download as PNG.
@@ -63,6 +64,13 @@ function standalone(svg: string) {
 }
 
 const PAD = 24;
+
+/** Alt text from the diagram's own node labels, e.g. "Diagram: Trader buys token → Price rises". */
+function describe(code: string) {
+  const labels = [...code.matchAll(/[[({]+([^\]){}]+)[\]})]+/g)].map((m) => m[1].replace(/["']/g, "").trim()).filter(Boolean);
+  const unique = [...new Set(labels)].slice(0, 6);
+  return unique.length ? `Diagram: ${unique.join(" → ")}` : "Diagram illustrating the concept";
+}
 
 async function exportPng(markup: string, width: number, height: number, background: string | null): Promise<Blob> {
   const scale = Math.min(4, Math.max(2, 2400 / width)); // crisp text, sane file size
@@ -131,6 +139,7 @@ export function Diagram({ code, streaming }: { code: string; streaming?: boolean
   if (!svg) return null;
 
   function enlarge() {
+    track("diagram_enlarged");
     const origin = figure.current?.querySelector("svg");
     if (!origin || !svg) return;
     const { markup, width, height } = standalone(svg);
@@ -144,7 +153,7 @@ export function Diagram({ code, streaming }: { code: string; streaming?: boolean
         ref={figure}
         role="button"
         tabIndex={0}
-        aria-label="Diagram - click to enlarge"
+        aria-label={`${describe(code)} (click to enlarge)`}
         title="Click to enlarge"
         onClick={enlarge}
         onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), enlarge())}
@@ -160,6 +169,7 @@ export function Diagram({ code, streaming }: { code: string; streaming?: boolean
       {open && (
         <DiagramLightbox
           {...open}
+          alt={describe(code)}
           onClosed={() => {
             URL.revokeObjectURL(open.src);
             setOpen(null);
@@ -175,6 +185,7 @@ type Background = "transparent" | "white";
 const CHECKER = "repeating-conic-gradient(#e9e7e1 0% 25%, #ffffff 0% 50%) 0 0 / 16px 16px";
 
 function DiagramLightbox({
+  alt,
   src,
   width,
   height,
@@ -187,6 +198,7 @@ function DiagramLightbox({
   height: number;
   markup: string;
   origin: HTMLElement;
+  alt: string;
   onClosed: () => void;
 }) {
   const [bg, setBg] = useState<Background>("white");
@@ -200,6 +212,7 @@ function DiagramLightbox({
       const blob = await exportPng(markup, width, height, bg === "white" ? "#FFFFFF" : null);
       const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
       download(blob, `northpole-diagram-${stamp}.png`);
+      track("diagram_downloaded", { background: bg });
     } catch {
       setError("Couldn't create the PNG in this browser.");
     } finally {
@@ -224,7 +237,7 @@ function DiagramLightbox({
   return (
     <Lightbox
       src={src}
-      alt="Diagram"
+      alt={alt}
       natural={{ width, height }}
       origin={origin}
       onClosed={onClosed}

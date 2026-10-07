@@ -19,6 +19,8 @@ async function list() {
     return {
       id: card.id,
       question: card.question,
+      kind: card.kind ?? "core",
+      focus: card.focus ?? "",
       reps: card.reps,
       due: card.due,
       courseId: card.courseId,

@@ -6,10 +6,13 @@ import { AppShell } from "@/components/AppShell";
 import { Button, ErrorNote, Label, Spinner } from "@/components/ui";
 import { api, relativeDay } from "@/lib/client";
 import { useLastPlace } from "@/lib/lastPlace";
+import { track } from "@/lib/analytics";
 
 interface DueCard {
   id: string;
   question: string;
+  kind: "core" | "practice";
+  focus: string;
   reps: number;
   courseId: string;
   topicId: string;
@@ -19,29 +22,34 @@ interface DueCard {
   scopeTitle: string;
 }
 
-interface Grade {
+interface Result {
   score: number;
   right: string;
   missing: string;
   answerGuide: string;
+  nextDue: string;
+  practiceAdded: number;
+  practiceFocus: string[];
 }
 
-const SCORE_LABEL = ["No recall", "Mostly wrong", "Partial", "Core idea, gaps", "Minor gaps", "Complete"];
+const SCORE_LABEL: Record<number, string> = { 1: "No recall", 2: "Mostly wrong", 3: "Core idea, gaps", 4: "Minor gaps", 5: "Complete" };
+const scoreTone = (s: number) => (s >= 4 ? "text-success" : s === 3 ? "text-warning" : "text-error");
+const meterTone = (s: number) => (s >= 4 ? "bg-success" : s === 3 ? "bg-amber" : "bg-error");
 
 /**
- * Spaced recall (spec §5.6): answer in your own words, see the grader's
- * reasoning, accept or override the 0–5 score, and SM-2 schedules the card.
+ * Spaced recall (spec §5.6): answer in your own words; NorthPole grades it 1-5
+ * (final), SM-2 schedules the card, and weak answers add practice cards aimed
+ * at what was missed.
  */
 export default function ReviewPage() {
   const [cards, setCards] = useState<DueCard[] | null>(null);
   const [nextDue, setNextDue] = useState<string | null>(null);
   const [i, setI] = useState(0);
   const [answer, setAnswer] = useState("");
-  const [grade, setGrade] = useState<Grade | null>(null);
-  const [score, setScore] = useState<number | null>(null);
+  const [result, setResult] = useState<Result | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState(0);
+  const [session, setSession] = useState<{ card: DueCard; score: number }[]>([]);
 
   const load = useCallback(() => {
     api<{ cards: DueCard[]; nextDue: string | null }>("/api/review").then(
@@ -58,13 +66,14 @@ export default function ReviewPage() {
   const card = cards?.[i];
 
   async function check() {
-    if (!card) return;
+    if (!card || busy) return;
     setBusy(true);
     setError(null);
     try {
-      const g = await api<Grade>(`/api/review/${card.id}`, { body: { answer } });
-      setGrade(g);
-      setScore(g.score);
+      const r = await api<Result>(`/api/review/${card.id}`, { body: { answer } });
+      setResult(r);
+      setSession((s) => [...s, { card, score: r.score }]);
+      track("review_answered", { score: r.score, practice_added: r.practiceAdded, kind: card.kind });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -72,28 +81,16 @@ export default function ReviewPage() {
     }
   }
 
-  async function commit() {
-    if (!card || !grade || score === null) return;
-    setBusy(true);
-    try {
-      await api(`/api/review/${card.id}`, {
-        method: "PUT",
-        body: { answer, score, modelScore: grade.score, right: grade.right, missing: grade.missing },
-      });
-      setDone((d) => d + 1);
-      setAnswer("");
-      setGrade(null);
-      setScore(null);
-      if (cards && i + 1 >= cards.length) load();
-      else setI(i + 1);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
+  function next() {
+    setAnswer("");
+    setResult(null);
+    if (cards && i + 1 >= cards.length) load();
+    else setI(i + 1);
   }
 
   const remaining = cards ? cards.length - i : 0;
+  // Concepts answered at 3 or below this session, once each.
+  const weak = [...new Map(session.filter((s) => s.score <= 3).map((s) => [s.card.scopeId, s.card])).values()];
 
   return (
     <AppShell dueCount={cards ? remaining : undefined}>
@@ -104,7 +101,7 @@ export default function ReviewPage() {
             <Label>Review</Label>
             {cards && cards.length > 0 && (
               <span className="text-[12.5px] tabular-nums text-muted">
-                {remaining} left{done ? ` · ${done} done` : ""}
+                {remaining} left{session.length ? ` · ${session.length} done` : ""}
               </span>
             )}
           </div>
@@ -122,10 +119,33 @@ export default function ReviewPage() {
 
           {cards && !card && (
             <div className="mt-6">
-              <h1 className="font-serif text-[30px] font-semibold">{done ? "Review complete." : "Nothing due."}</h1>
+              <h1 className="font-serif text-[30px] font-semibold">{session.length ? "Review complete." : "Nothing due."}</h1>
               <p className="mt-2 text-[15px] text-muted">
-                {nextDue ? `Your next review is ${relativeDay(nextDue)}.` : "Finishing a scope creates a recall card for it."}
+                {nextDue ? `Your next review is ${relativeDay(nextDue)}.` : "Finishing a concept creates a recall card for it."}
               </p>
+              {weak.length > 0 && (
+                <div className="mt-8 rounded-[8px] border border-line border-l-[3px] border-l-amber bg-surface px-5 py-4">
+                  <div className="text-[14px] font-medium">Worth revisiting</div>
+                  <p className="mt-0.5 text-[13px] text-muted">
+                    You found these harder today. Practice cards for them are waiting in tomorrow&apos;s review.
+                  </p>
+                  <ul className="mt-3 flex flex-col gap-1.5">
+                    {weak.map((c) => (
+                      <li key={c.scopeId} className="flex items-baseline justify-between gap-3 text-[14px]">
+                        <span className="min-w-0 truncate">
+                          {c.scopeTitle} <span className="text-muted">· {c.topicTitle}</span>
+                        </span>
+                        <Link
+                          href={`/course/${c.courseId}/${c.topicId}?scope=${c.scopeId}`}
+                          className="shrink-0 text-[13px] text-accent hover:underline underline-offset-2"
+                        >
+                          Revisit →
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               <Link href="/" className="mt-6 inline-block">
                 <Button>Back to dashboard</Button>
               </Link>
@@ -134,83 +154,101 @@ export default function ReviewPage() {
 
           {card && (
             <div className="mt-6">
-              <div className="text-[12.5px] text-muted">
-                {card.courseTitle} · {card.topicTitle} · <span className="text-ink">{card.scopeTitle}</span>
+              <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-muted">
+                {card.kind === "practice" && (
+                  <span className="rounded-[4px] bg-[#f4efe4] px-1.5 py-0.5 text-[11px] font-medium uppercase tracking-[0.06em] text-warning">
+                    Practice{card.focus ? ` · ${card.focus}` : ""}
+                  </span>
+                )}
+                <span>
+                  {card.courseTitle} · {card.topicTitle} · <span className="text-ink">{card.scopeTitle}</span>
+                </span>
               </div>
               <h1 className="mt-3 font-serif text-[26px] leading-snug font-semibold">{card.question}</h1>
 
               <textarea
                 value={answer}
                 onChange={(e) => setAnswer(e.target.value)}
-                disabled={!!grade || busy}
+                disabled={!!result || busy}
                 rows={5}
                 autoFocus
                 placeholder="Answer in your own words…"
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !grade) check();
+                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !result) check();
                 }}
                 className="mt-6 w-full resize-none rounded-[6px] border border-line bg-surface px-4 py-3 text-[15.5px] leading-relaxed outline-none focus:border-accent disabled:bg-[#fbfaf7]"
               />
 
-              {!grade && (
+              {!result && (
                 <div className="mt-4 flex items-center justify-between">
                   <span className="text-[12px] text-muted">⌘/Ctrl + Enter to check</span>
                   <Button variant="primary" onClick={check} disabled={busy}>
                     {busy ? <Spinner /> : null}
-                    {answer.trim() ? "Check answer" : "I don't remember"}
+                    {busy ? "Grading…" : answer.trim() ? "Check answer" : "I don't remember"}
                   </Button>
                 </div>
               )}
 
-              {grade && score !== null && (
+              {result && (
                 <div className="mt-8">
-                  <div className="grid gap-5 sm:grid-cols-2">
-                    {grade.right && (
+                  {/* The score is NorthPole's, and final. */}
+                  <div className="flex flex-wrap items-center justify-between gap-4 rounded-[8px] border border-line bg-surface px-5 py-4">
+                    <div>
+                      <Label>Score</Label>
+                      <div className="mt-1 flex items-baseline gap-2">
+                        <span className={`font-serif text-[30px] font-semibold leading-none tabular-nums ${scoreTone(result.score)}`}>{result.score}</span>
+                        <span className="text-[14px] text-muted">/ 5 · {SCORE_LABEL[result.score]}</span>
+                      </div>
+                    </div>
+                    <div className="flex gap-1.5" role="img" aria-label={`Score ${result.score} out of 5`}>
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <span key={n} className={`h-2 w-7 rounded-full ${n <= result.score ? meterTone(result.score) : "bg-line"}`} />
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="mt-6 grid gap-5 sm:grid-cols-2">
+                    {result.right && (
                       <div className="border-l-2 border-success pl-3">
                         <Label>What you got right</Label>
-                        <p className="mt-1 text-[14.5px] leading-relaxed">{grade.right}</p>
+                        <p className="mt-1 text-[14.5px] leading-relaxed">{result.right}</p>
                       </div>
                     )}
-                    {grade.missing && (
+                    {result.missing && (
                       <div className="border-l-2 border-amber pl-3">
                         <Label>What was missing</Label>
-                        <p className="mt-1 text-[14.5px] leading-relaxed">{grade.missing}</p>
+                        <p className="mt-1 text-[14.5px] leading-relaxed">{result.missing}</p>
                       </div>
                     )}
                   </div>
                   <details className="mt-5 text-[14px]">
                     <summary className="cursor-pointer text-muted hover:text-ink">What a good answer contains</summary>
-                    <p className="mt-2 leading-relaxed">{grade.answerGuide}</p>
+                    <p className="mt-2 leading-relaxed">{result.answerGuide}</p>
                   </details>
 
-                  <div className="mt-8 border-t border-line pt-5">
-                    <div className="flex items-baseline justify-between">
-                      <Label>Score</Label>
-                      <span className="text-[12px] text-muted">
-                        Grader said {grade.score} · {score !== grade.score ? "you overrode it" : "change it if it's wrong"}
+                  {result.practiceAdded > 0 && (
+                    <div className="np-nudge mt-6 flex items-start gap-3 rounded-[8px] bg-[#f4efe4] px-4 py-3 text-[13.5px]">
+                      <span className="mt-px font-semibold text-warning" aria-hidden>
+                        +
                       </span>
+                      <div>
+                        <div className="font-medium text-ink">
+                          {result.practiceAdded} practice {result.practiceAdded === 1 ? "card" : "cards"} added for {card.scopeTitle}
+                        </div>
+                        <div className="text-muted">
+                          Aimed at {result.practiceFocus.length ? result.practiceFocus.join(" and ") : "what you missed"} · due {relativeDay(result.nextDue)}
+                        </div>
+                      </div>
                     </div>
-                    <div className="mt-3 grid grid-cols-6 gap-1.5" role="radiogroup" aria-label="Score">
-                      {SCORE_LABEL.map((label, s) => (
-                        <button
-                          key={s}
-                          role="radio"
-                          aria-checked={score === s}
-                          onClick={() => setScore(s)}
-                          className={`rounded-[6px] border px-1 py-2 text-center cursor-pointer ${
-                            score === s ? "border-accent bg-accent text-white" : "border-line bg-surface hover:border-[#cfccc3]"
-                          }`}
-                        >
-                          <div className="text-[15px] font-semibold tabular-nums">{s}</div>
-                          <div className={`mt-0.5 hidden text-[10.5px] leading-tight sm:block ${score === s ? "text-white/80" : "text-muted"}`}>{label}</div>
-                        </button>
-                      ))}
-                    </div>
-                    <div className="mt-6 flex items-center justify-between">
-                      <Link href={`/course/${card.courseId}/${card.topicId}?scope=${card.scopeId}`} className="text-[13px] text-muted hover:text-ink">
-                        Revisit this scope
-                      </Link>
-                      <Button variant="primary" onClick={commit} disabled={busy}>
+                  )}
+
+                  <div className="mt-8 flex items-center justify-between gap-3 border-t border-line pt-5">
+                    <Link href={`/course/${card.courseId}/${card.topicId}?scope=${card.scopeId}`} className="text-[13px] text-muted hover:text-ink">
+                      Revisit this concept
+                    </Link>
+                    <div className="flex items-center gap-3">
+                      <span className="hidden text-[12px] text-muted sm:inline">Next review {relativeDay(result.nextDue)}</span>
+                      <Button variant="primary" onClick={next}>
                         {cards && i + 1 < cards.length ? "Next card →" : "Finish"}
                       </Button>
                     </div>

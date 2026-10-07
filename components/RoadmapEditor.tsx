@@ -19,6 +19,8 @@ import { resumePoint, topicState } from "@/lib/progress";
 import type { Course } from "@/lib/types";
 import { useConfirm } from "./ConfirmDialog";
 import { Button, ErrorNote, Label } from "./ui";
+import { track } from "@/lib/analytics";
+import { LEVEL_NAME } from "@/lib/prompts";
 
 interface Row {
   key: string;
@@ -76,6 +78,7 @@ export function RoadmapEditor({ course, onSaved }: { course: Course; onSaved?: (
         method: "PATCH",
         body: { title, tagline, topics: rows.map(({ id, title, summary }) => ({ id, title, summary })), activate },
       });
+      track(activate ? "course_started" : "roadmap_saved", { topics: rows.length });
       onSaved?.(saved);
       const resume = resumePoint(saved);
       router.push(`/course/${saved.id}/${(resume?.topic ?? saved.topics[0]).id}`);
@@ -128,7 +131,9 @@ export function RoadmapEditor({ course, onSaved }: { course: Course; onSaved?: (
         </div>
         <p className="mt-1 text-[13.5px] leading-relaxed text-ink/75">
           {draft
-            ? "This roadmap is a draft - nothing is locked in yet. Shape it into the path you want; each topic is broken into concepts when you reach it."
+            ? course.basedOn
+              ? `Built from your ${LEVEL_NAME[course.basedOn.aptitude]} course "${course.basedOn.title}": it skips what you've shown you know, reinforces your weak spots and goes deeper. It's a draft - shape it into the path you want.`
+              : "This roadmap is a draft - nothing is locked in yet. Shape it into the path you want; each topic is broken into concepts when you reach it."
             : "Changes apply when you save. Topics you've started keep their progress."}
         </p>
         <ul className="mt-3 flex flex-wrap gap-x-5 gap-y-1.5 text-[12.5px] text-ink/70">

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Button, ErrorNote, Label, Wordmark } from "@/components/ui";
 import { createClient } from "@/lib/supabase/browser";
 import { supabaseConfigured } from "@/lib/supabase/env";
+import { track } from "@/lib/analytics";
 
 type Mode = "signin" | "signup";
 
@@ -13,8 +14,8 @@ const VIDEO = "https://videos.pexels.com/video-files/30592298/13100006_1920_1080
 const POSTER = "https://images.pexels.com/videos/30592298/smart-car-30592298.jpeg?auto=compress&w=1260&h=750&dpr=2";
 
 /** Email + password accounts (Supabase Auth). Each account sees only its own courses. */
-export function LoginForm({ next, error: initialError }: { next: string; error?: string }) {
-  const [mode, setMode] = useState<Mode>("signin");
+export function LoginForm({ next, error: initialError, initialMode = "signin" }: { next: string; error?: string; initialMode?: Mode }) {
+  const [mode, setMode] = useState<Mode>(initialMode);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -31,6 +32,7 @@ export function LoginForm({ next, error: initialError }: { next: string; error?:
       if (mode === "signin") {
         const { error } = await supabase.auth.signInWithPassword({ email, password });
         if (error) throw error;
+        track("logged_in", { method: "password" });
         // Full navigation so the server sees the new session cookie.
         window.location.assign(next);
         return;
@@ -41,6 +43,7 @@ export function LoginForm({ next, error: initialError }: { next: string; error?:
         options: { emailRedirectTo: `${window.location.origin}/auth/confirm?next=${encodeURIComponent(next)}` },
       });
       if (error) throw error;
+      track("signed_up", { method: "password", confirmation_required: !data.session });
       if (data.session) {
         window.location.assign(next);
         return;
@@ -55,6 +58,7 @@ export function LoginForm({ next, error: initialError }: { next: string; error?:
 
   /** Google via Supabase OAuth; /auth/confirm exchanges the returned code for a session. */
   async function google() {
+    track("logged_in", { method: "google" });
     setBusy(true);
     setError(null);
     const { error } = await createClient().auth.signInWithOAuth({
@@ -195,7 +199,7 @@ export function LoginForm({ next, error: initialError }: { next: string; error?:
       <div className="hidden p-5 lg:block">
         <div className="relative h-full min-h-[560px] overflow-hidden rounded-[20px] border border-line bg-[#e9e6de]">
           {/* eslint-disable-next-line @next/next/no-img-element -- remote poster; also the reduced-motion fallback */}
-          <img src={POSTER} alt="" aria-hidden className="absolute inset-0 h-full w-full object-cover" />
+          <img src={POSTER} alt="A learner studying with a laptop and handwritten notes - learning with NorthPole" className="absolute inset-0 h-full w-full object-cover" />
           <video
             src={VIDEO}
             poster={POSTER}

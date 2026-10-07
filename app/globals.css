@@ -34,6 +34,15 @@
   --radius-np: 6px;
 }
 
+/* Anchor links (landing header, "See how it works") glide instead of jumping.
+   data-scroll-behavior="smooth" on <html> lets Next.js keep page-to-page
+   navigation instant; reduced-motion visitors keep instant jumps. */
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
 html,
 body {
   background: var(--bg);
@@ -257,6 +266,31 @@ body {
 }
 @media (prefers-reduced-motion: reduce) {
   .np-develop {
+    animation: none;
+  }
+}
+
+/* Landing hero: the "scroll" cue line drawing downward. */
+.np-scroll-cue {
+  transform-origin: top;
+  animation: np-scroll-cue 1.8s ease-in-out infinite;
+}
+@keyframes np-scroll-cue {
+  0% {
+    transform: scaleY(0);
+    opacity: 0;
+  }
+  40% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+  100% {
+    transform: scaleY(1) translateY(12px);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .np-scroll-cue {
     animation: none;
   }
 }

@@ -3,7 +3,8 @@
 
 export type Aptitude = "beginner" | "intermediate" | "advanced";
 
-export type ScopeStatus = "not_started" | "in_progress" | "done" | "known";
+/** "skipped": passed over with Next without being learned (shown amber in progress bars). */
+export type ScopeStatus = "not_started" | "in_progress" | "done" | "known" | "skipped";
 
 /** Compact state (spec §9.2): downstream calls read this, never the transcript. */
 export interface CompactState {
@@ -101,6 +102,10 @@ export interface Course {
   aptitudeNote: string;
   /** The learner's own description of what they want to learn and why (optional). */
   goal?: string;
+  /** The course this one levels up from (e.g. Beginner → Intermediate). */
+  basedOn?: { courseId: string; title: string; aptitude: Aptitude };
+  /** The next-level course created from this one, if any. */
+  nextCourseId?: string;
   status: "draft" | "active";
   topics: Topic[];
   createdAt: string;
@@ -137,6 +142,11 @@ export interface RecallCard {
   scopeId: string;
   question: string;
   answerGuide: string;
+  /** "practice": extra card added after a weak answer, aimed at what was missed. */
+  kind?: "core" | "practice";
+  /** For practice cards: the gap it targets, in a few words. */
+  focus?: string;
+  parentId?: string;
   ef: number;
   interval: number;
   reps: number;

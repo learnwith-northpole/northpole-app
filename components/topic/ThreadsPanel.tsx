@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { track } from "@/lib/analytics";
 import { useEffect, useRef, useState } from "react";
 import { api, scopePath, streamPost, type RoutingSuggestion, type ThreadPatchResponse } from "@/lib/client";
 import type { Connection, Course, Scope, Thread, Topic } from "@/lib/types";
@@ -17,8 +18,8 @@ import {
   PolaroidDeveloping,
   PolaroidPrint,
   RealFigure,
-  isCommandPrefix,
   parsePolaroid,
+  useCommandInput,
   usePolaroidQuota,
   type Quota,
 } from "./Polaroid";
@@ -36,9 +37,6 @@ interface Pending {
   /** A @polaroid image is being generated. */
   polaroid?: boolean;
 }
-
-/** Inserts the @polaroid command at the start of a draft (keeps what was typed). */
-const withPolaroid = (d: string) => (parsePolaroid(d) !== null ? d : `${POLAROID} ${d.trim()}`.trimEnd() + " ");
 
 function PolaroidButton({ onClick, disabled, small }: { onClick: () => void; disabled?: boolean; small?: boolean }) {
   return (
@@ -83,21 +81,15 @@ export function ThreadsPanel({
   const [draft, setDraft] = useState("");
   const composer = useAttachments();
   const [quota, setQuota] = usePolaroidQuota();
-  const [menuDismissed, setMenuDismissed] = useState(false);
-  const draftBox = useRef<HTMLTextAreaElement>(null);
-  const polaroidMode = parsePolaroid(draft) !== null;
-  const showMenu = isCommandPrefix(draft) && !menuDismissed;
+  const {
+    ref: draftRef,
+    showMenu,
+    pick: pickPolaroid,
+    onChange: onDraftChange,
+    onKeyDown: onDraftCommandKey,
+    polaroidMode,
+  } = useCommandInput<HTMLTextAreaElement>(draft, setDraft);
   const polaroidBlocked = !!quota && (!quota.configured || quota.remaining === 0);
-
-  function pickPolaroid() {
-    setDraft((d) => (isCommandPrefix(d) ? `${POLAROID} ` : withPolaroid(d)));
-    setMenuDismissed(false);
-    requestAnimationFrame(() => {
-      const el = draftBox.current;
-      el?.focus();
-      el?.setSelectionRange(el.value.length, el.value.length);
-    });
-  }
   const draggingFiles = useWindowFileDrag();
   const listEnd = useRef<HTMLDivElement>(null);
   const [confirm, confirmDialog] = useConfirm();
@@ -117,13 +109,16 @@ export function ThreadsPanel({
       setTimeout(() => listEnd.current?.scrollIntoView({ block: "end", behavior: "smooth" }), 0);
     }
     try {
+      track("polaroid_requested", { follow_up: !!threadId });
       const r = await api<{ threadId: string; remaining: number; limit: number }>(`${base}/polaroid`, { body: { threadId, request } });
+      track("polaroid_generated", { remaining: r.remaining });
       setQuota((q) => (q ? { ...q, remaining: r.remaining, limit: r.limit } : q));
       setOpen(new Set([r.threadId]));
       await onChanged();
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       setError(message);
+      track("polaroid_failed", { reason: /polaroids for today/.test(message) ? "daily_limit" : /busy|didn't finish/.test(message) ? "timeout" : "error" });
       if (/polaroids for today/.test(message)) setQuota((q) => (q ? { ...q, remaining: 0 } : q));
     } finally {
       setPending(null);
@@ -140,6 +135,7 @@ export function ThreadsPanel({
     if (!threadId) setOpen(new Set());
     if (!threadId) setTimeout(() => listEnd.current?.scrollIntoView({ block: "end", behavior: "smooth" }), 0);
     try {
+      track("thread_question", { follow_up: !!threadId, images: outgoing.files.length });
       const images = await Promise.all(outgoing.files.map(uploadImage));
       const res = await streamPost(`${base}/threads`, { threadId, question, images }, (text) =>
         setPending((p) => (p ? { ...p, text } : p)),
@@ -196,7 +192,7 @@ export function ThreadsPanel({
           </p>
         )}
 
-        <div className="mt-3 flex flex-col">
+        <div className="ph-no-capture mt-3 flex flex-col">
           {scope.threads.map((t) => (
             <ThreadItem
               key={t.id}
@@ -274,23 +270,12 @@ export function ThreadsPanel({
         <AttachmentPreviews items={composer.items} onRemove={composer.remove} />
         {composer.error && <div className="mt-1 text-[12px] text-error">{composer.error}</div>}
         <textarea
-          ref={draftBox}
+          ref={draftRef}
           onPaste={composer.onPaste}
           value={draft}
-          onChange={(e) => {
-            setDraft(e.target.value);
-            if (!isCommandPrefix(e.target.value)) setMenuDismissed(false);
-          }}
+          onChange={(e) => onDraftChange(e.target.value)}
           onKeyDown={(e) => {
-            if (showMenu && (e.key === "Tab" || e.key === "Enter")) {
-              e.preventDefault();
-              pickPolaroid();
-              return;
-            }
-            if (showMenu && e.key === "Escape") {
-              setMenuDismissed(true);
-              return;
-            }
+            if (onDraftCommandKey(e)) return;
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
               e.currentTarget.form?.requestSubmit();
@@ -372,6 +357,14 @@ function ThreadItem({
 }) {
   const [follow, setFollow] = useState("");
   const followAtt = useAttachments();
+  const {
+    ref: followRef,
+    showMenu: followMenu,
+    pick: pickFollowPolaroid,
+    onChange: onFollowChange,
+    onKeyDown: onFollowCommandKey,
+    polaroidMode: followPolaroid,
+  } = useCommandInput<HTMLInputElement>(follow, setFollow);
   const [picking, setPicking] = useState(false);
   const first = thread.messages[0];
   const replies = Math.max(0, thread.messages.filter((m) => m.role === "user").length - 1);
@@ -475,20 +468,23 @@ function ThreadItem({
               setFollow("");
             }}
           >
-            {parsePolaroid(follow) !== null && <PolaroidChip quota={quota} />}
+            {followMenu && <CommandMenu quota={quota} onPick={pickFollowPolaroid} />}
+            {followPolaroid && <PolaroidChip quota={quota} />}
             <AttachmentPreviews items={followAtt.items} onRemove={followAtt.remove} />
             {followAtt.error && <div className="mt-1 text-[12px] text-error">{followAtt.error}</div>}
             <div className={`flex items-center gap-1 ${followAtt.items.length ? "mt-2" : ""}`}>
               <input
+                ref={followRef}
                 value={follow}
-                onChange={(e) => setFollow(e.target.value)}
+                onChange={(e) => onFollowChange(e.target.value)}
+                onKeyDown={(e) => onFollowCommandKey(e)}
                 onPaste={followAtt.onPaste}
                 disabled={busy}
                 placeholder="Follow up, or @polaroid for an image…"
                 className="h-8 min-w-0 flex-1 rounded-[6px] border border-line bg-surface px-2.5 text-[13px] outline-none focus:border-accent disabled:opacity-60"
               />
               <AttachButton small onFiles={followAtt.add} disabled={busy || followAtt.full} />
-              <PolaroidButton small onClick={() => setFollow(withPolaroid)} disabled={busy} />
+              <PolaroidButton small onClick={pickFollowPolaroid} disabled={busy} />
             </div>
           </form>
 
