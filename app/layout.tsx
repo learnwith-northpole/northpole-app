@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono, Source_Serif_4 } from "next/font/google";
-import { SITE_NAME, SITE_URL } from "@/lib/site";
+import { BASE_OPEN_GRAPH, SHARE_IMAGE, SITE_NAME, SITE_URL } from "@/lib/site";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -35,34 +35,16 @@ export const metadata: Metadata = {
     apple: "/favicon.svg",
   },
   openGraph: {
+    ...BASE_OPEN_GRAPH,
     title: "NorthPole",
     description: "AI conversations disappear. Knowledge shouldn't.",
     url: "/",
-    siteName: "NorthPole",
-    locale: "en_US",
-    type: "website",
-    images: [
-      {
-        url: "/northpole-og.webp",
-        width: 1672,
-        height: 941,
-        type: "image/webp",
-        alt: "NorthPole — AI conversations disappear. Knowledge shouldn't.",
-      },
-    ],
   },
   twitter: {
     card: "summary_large_image",
     title: "NorthPole",
     description: "AI conversations disappear. Knowledge shouldn't.",
-    images: [
-      {
-        url: "/northpole-og.webp",
-        width: 1672,
-        height: 941,
-        alt: "NorthPole — AI conversations disappear. Knowledge shouldn't.",
-      },
-    ],
+    images: [SHARE_IMAGE],
   },
 };
 

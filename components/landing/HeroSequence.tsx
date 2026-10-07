@@ -325,6 +325,10 @@ export function HeroSequence() {
             AI conversations disappear.
             <br />
             <span className="text-[#BFD5C8]">Knowledge shouldn&apos;t.</span>
+            {/* Part of the heading for search: what NorthPole is, in the words people search with. */}
+            <span className="mt-4 block font-sans text-[15px] font-medium uppercase leading-snug tracking-[0.08em] text-[#F7F6F2]/60 md:text-[16px]">
+              Learn anything as a structured course, with an AI-built roadmap
+            </span>
           </h1>
           <p data-reveal className="mt-5 text-[16px] leading-relaxed text-[#F7F6F2]/75 md:text-[18px]" style={{ opacity: 0 }}>
             Tell NorthPole what you want to learn. It drafts a roadmap you can edit, teaches one concept at a time with real sources, keeps every question in

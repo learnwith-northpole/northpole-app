@@ -4,7 +4,7 @@ import { HeroSequence } from "@/components/landing/HeroSequence";
 import { LandingHeader } from "@/components/landing/LandingHeader";
 import { ProductPreview } from "@/components/landing/ProductPreview";
 import { Wordmark } from "@/components/ui";
-import { SITE_DESCRIPTION, SITE_NAME, SITE_TAGLINE, SITE_URL } from "@/lib/site";
+import { BASE_OPEN_GRAPH, SITE_DESCRIPTION, SITE_NAME, SITE_TAGLINE, SITE_URL } from "@/lib/site";
 
 // The landing page. proxy.ts serves it at "/" to signed-out visitors (signed-in
 // learners get their dashboard at the same URL), so "/" is the canonical home.
@@ -13,11 +13,15 @@ export const metadata: Metadata = {
   title: { absolute: `${SITE_NAME} · Learn anything as a structured course with AI` },
   description: SITE_DESCRIPTION,
   alternates: { canonical: "/" },
-  openGraph: { title: `${SITE_NAME} · ${SITE_TAGLINE}`, description: SITE_DESCRIPTION, url: "/" },
+  openGraph: { ...BASE_OPEN_GRAPH, title: `${SITE_NAME} · ${SITE_TAGLINE}`, description: SITE_DESCRIPTION, url: "/" },
 };
 
 const FAQ: [string, string][] = [
   ["Is NorthPole free?", "Yes - NorthPole is free during early access. AI image generation (@polaroid) has a small daily limit per account."],
+  [
+    "Can AI create a course for me?",
+    "Yes - that's what NorthPole does. Tell it what you want to learn and your level, and it builds a structured course: a roadmap of topics, each broken into concepts it teaches one at a time, with real sources, diagrams and review built in. You can edit the roadmap before you start.",
+  ],
   [
     "How is this different from asking ChatGPT or Gemini?",
     "A chat is one long scroll: answers get buried and nothing comes back to you. NorthPole keeps your learning as a structure - a roadmap, one page per topic, one concept at a time, questions filed under the concept they're about - and it brings concepts back for review before you forget them.",
@@ -130,7 +134,7 @@ export default function Landing() {
 
         {/* How it works */}
         <section id="how" className="mx-auto max-w-6xl scroll-mt-20 px-5 py-20 md:px-8">
-          <SectionHead eyebrow="How it works" title="From “I want to learn this” to actually knowing it." />
+          <SectionHead eyebrow="How it works" title="Create a learning roadmap with AI - then actually learn it." />
           <ol className="mt-12 grid gap-6 md:grid-cols-2 lg:grid-cols-4">
             {[
               ["Describe what you want to learn", "Name a subject, or explain your goal in your own words - what it's for, what to focus on, what to skip. Pick your level."],
@@ -174,7 +178,7 @@ export default function Landing() {
 
         {/* Comparison */}
         <section className="mx-auto max-w-6xl px-5 py-20 md:px-8">
-          <SectionHead eyebrow="Why NorthPole" title="A chat window vs. a learning system." />
+          <SectionHead eyebrow="Why NorthPole" title="NorthPole vs. ChatGPT for learning." />
           <div className="mt-10 overflow-x-auto rounded-[10px] border border-line bg-surface">
             <table className="w-full min-w-[560px] text-left text-[14.5px]">
               <thead>
