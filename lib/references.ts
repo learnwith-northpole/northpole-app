@@ -1,11 +1,13 @@
 import "server-only";
-import type { Course, Figure, Scope, Source, Topic, Video } from "./types";
+import { pickVideos, videoQuery } from "./ai";
+import type { Course, Figure, Scope, SectionVideos, Source, Topic, Video } from "./types";
 
 // Real references for a scope, fetched once and saved with it:
 //  - Wikipedia (free, no key): summaries are given to the model as numbered
 //    sources it may cite as [n], so citations point at real pages.
-//  - YouTube Data API (free 100 searches/day, needs YOUTUBE_API_KEY): videos
-//    that explain the same concept. Without a key the UI links to a search.
+//  - YouTube Data API (free ~99 lookups/day, needs YOUTUBE_API_KEY): videos for
+//    each lesson section, played inside NorthPole. Without a key the UI links
+//    to a YouTube search instead.
 // Lookups are best-effort: a slow or failed lookup never blocks teaching.
 
 const UA = "NorthPole/0.1 (educational learning app)";
@@ -83,25 +85,73 @@ export const youtubeConfigured = () => !!process.env.YOUTUBE_API_KEY;
 const decode = (s: string) =>
   s.replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
 
-/** Up to 3 embeddable videos explaining the concept, or null when no API key is set. */
-export async function findVideos(course: Course, scope: Scope): Promise<Video[] | null> {
+const YT = "https://www.googleapis.com/youtube/v3";
+/** Long enough to explain something, short enough to watch mid-lesson (Shorts and full courses are out). */
+const MIN_SECONDS = 90;
+const MAX_SECONDS = 25 * 60;
+
+/** "PT1H2M3S" → seconds. */
+function seconds(iso?: string) {
+  const m = iso?.match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/);
+  return m ? Number(m[1] ?? 0) * 3600 + Number(m[2] ?? 0) * 60 + Number(m[3] ?? 0) : 0;
+}
+
+const clock = (t: number) => {
+  const h = Math.floor(t / 3600);
+  const mm = String(Math.floor((t % 3600) / 60)).padStart(h ? 2 : 1, "0");
+  return `${h ? `${h}:` : ""}${mm}:${String(t % 60).padStart(2, "0")}`;
+};
+
+const views = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(n));
+
+/**
+ * Up to 3 embeddable videos for one section of a lesson, chosen for what that
+ * section teaches: the model writes a specific search from the text, results
+ * that are too short, too long or not embeddable are dropped, and the model
+ * picks the ones that really match (possibly none). Null when YouTube isn't
+ * configured or the lookup failed (so it's retried later, not saved).
+ * Costs 101 units of the 10,000/day YouTube quota.
+ */
+export async function findSectionVideos(course: Course, topic: Topic, scope: Scope, text: string, followUp: boolean): Promise<SectionVideos | null> {
   const key = process.env.YOUTUBE_API_KEY;
-  if (!key) return null;
-  const q = `${scope.title} ${course.subject} explained`;
-  const url =
-    `https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=3&videoEmbeddable=true` +
-    `&safeSearch=strict&relevanceLanguage=en&q=${encodeURIComponent(q)}&key=${key}`;
-  type R = { items?: { id?: { videoId?: string }; snippet?: { title?: string; channelTitle?: string; thumbnails?: { medium?: { url?: string } } } }[] };
-  const data = await getJSON<R>(url);
-  if (!data) return null;
-  return (data.items ?? [])
-    .filter((i) => i.id?.videoId)
-    .map((i) => ({
-      id: i.id!.videoId!,
-      title: decode(i.snippet?.title ?? ""),
-      channel: decode(i.snippet?.channelTitle ?? ""),
-      thumbnail: i.snippet?.thumbnails?.medium?.url ?? `https://i.ytimg.com/vi/${i.id!.videoId}/mqdefault.jpg`,
-    }));
+  if (!key || !text.trim()) return null;
+  const query = await videoQuery(course, topic, scope, text, followUp);
+
+  type Search = { items?: { id?: { videoId?: string }; snippet?: { title?: string; channelTitle?: string; description?: string } }[] };
+  const search = await getJSON<Search>(
+    `${YT}/search?part=snippet&type=video&maxResults=10&videoEmbeddable=true&safeSearch=strict&relevanceLanguage=en&q=${encodeURIComponent(query)}&key=${key}`,
+  );
+  if (!search) return null;
+  const hits = (search.items ?? []).filter((i) => i.id?.videoId);
+  if (!hits.length) return { query, videos: [] };
+
+  type Details = { items?: { id: string; contentDetails?: { duration?: string }; statistics?: { viewCount?: string }; status?: { embeddable?: boolean } }[] };
+  const details = await getJSON<Details>(`${YT}/videos?part=contentDetails,statistics,status&id=${hits.map((h) => h.id!.videoId).join(",")}&key=${key}`);
+  const info = new Map((details?.items ?? []).map((d) => [d.id, d]));
+
+  const candidates = hits.flatMap((h) => {
+    const id = h.id!.videoId!;
+    const d = info.get(id);
+    const length = seconds(d?.contentDetails?.duration);
+    if (details && (!d || d.status?.embeddable === false || length < MIN_SECONDS || length > MAX_SECONDS)) return [];
+    const video: Video = {
+      id,
+      title: decode(h.snippet?.title ?? ""),
+      channel: decode(h.snippet?.channelTitle ?? ""),
+      thumbnail: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+      ...(length ? { duration: clock(length) } : {}),
+    };
+    return [{ video, views: Number(d?.statistics?.viewCount ?? 0), description: decode(h.snippet?.description ?? "").slice(0, 140) }];
+  });
+  if (!candidates.length) return { query, videos: [] };
+
+  const lines = candidates.map(
+    (c, i) => `[${i}] ${c.video.title} - ${c.video.channel}${c.video.duration ? ` · ${c.video.duration}` : ""} · ${views(c.views)} views · ${c.description}`,
+  );
+  const picks = await pickVideos(course, scope, text, lines);
+  // Without the model's pick, fall back to YouTube's own relevance order.
+  const chosen = picks === null ? candidates.slice(0, 3) : [...new Set(picks)].slice(0, 3).map((i) => candidates[i]);
+  return { query, videos: chosen.map((c) => c.video) };
 }
 
 const stripHtml = (s: string) => s.replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim();

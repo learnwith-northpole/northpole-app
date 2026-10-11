@@ -7,8 +7,10 @@ import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { normalizeMath } from "@/lib/mathText";
-import type { Source } from "@/lib/types";
+import { LINK_TOKEN } from "@/lib/noteLinks";
+import type { NoteLink, Source } from "@/lib/types";
 import { Diagram } from "./Diagram";
+import { NoteLinkChip } from "./topic/NoteLinks";
 
 const isMermaid = (className?: string) => /\blanguage-mermaid\b/.test(className ?? "");
 
@@ -22,23 +24,37 @@ function linkCitations(md: string, sources?: Source[]) {
   });
 }
 
+/** Note links "#[label]" → markdown links the renderer turns into chips; unknown labels read as "#label". */
+function linkNoteTokens(md: string, links?: NoteLink[]) {
+  if (!md.includes("#[")) return md;
+  return md.replace(LINK_TOKEN, (_, label: string) => {
+    const i = links?.findIndex((l) => l.label === label) ?? -1;
+    return i >= 0 ? `[${label}](#nl-${i})` : `#${label}`;
+  });
+}
+
 export function Markdown({
   text,
   className = "",
   streaming,
   citations,
+  noteLinks,
 }: {
   text: string;
   className?: string;
   streaming?: boolean;
   /** Sources the text may cite as [n]; matching markers render as source chips. */
   citations?: Source[];
+  /** A note's links: "#[label]" tokens render as link chips. */
+  noteLinks?: NoteLink[];
 }) {
   // Memoized: a new components object on every render makes React remount custom
   // blocks (diagrams flickered on each keystroke in the thread composer).
   const components = useMemo<Components>(
     () => ({
     a({ href, children }) {
+      const link = href?.startsWith("#nl-") ? noteLinks?.[Number(href.slice(4))] : undefined;
+      if (link) return <NoteLinkChip link={link} />;
       const cite = href?.startsWith("#cite-") ? citations?.find((s) => `#cite-${s.n}` === href) : undefined;
       if (cite)
         return (
@@ -64,7 +80,7 @@ export function Markdown({
       return <code className={cls}>{children}</code>;
     },
     }),
-    [citations, streaming],
+    [citations, streaming, noteLinks],
   );
   return (
     // ph-no-capture: lesson and answer text stays out of click analytics.
@@ -75,7 +91,7 @@ export function Markdown({
         rehypePlugins={[[rehypeKatex, { throwOnError: false, strict: false }]]}
         components={components}
       >
-        {normalizeMath(linkCitations(text, citations))}
+        {normalizeMath(linkCitations(linkNoteTokens(text, noteLinks), citations))}
       </ReactMarkdown>
     </div>
   );

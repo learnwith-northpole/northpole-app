@@ -1,27 +1,38 @@
-import { findVideos } from "@/lib/references";
+import { findSectionVideos, youtubeConfigured } from "@/lib/references";
 import { errorResponse, findScope, mutate, read } from "@/lib/store";
 
 /**
- * Looks up videos for a scope that was explained before videos existed.
- * Saved once per scope, so each scope costs at most one YouTube search.
+ * Videos for one section of a lesson: `section` is "main" (the first
+ * explanation) or the index of an "Explain more" section. Chosen from that
+ * section's own text, saved once, so each section costs at most one lookup.
  */
-export async function POST(_req: Request, ctx: RouteContext<"/api/courses/[courseId]/topics/[topicId]/scopes/[scopeId]/videos">) {
+export async function POST(req: Request, ctx: RouteContext<"/api/courses/[courseId]/topics/[topicId]/scopes/[scopeId]/videos">) {
   try {
     const { courseId, topicId, scopeId } = await ctx.params;
-    const { course, scope } = findScope(await read({ courseId }), courseId, topicId, scopeId);
-    if (scope.videos) return Response.json({ videos: scope.videos });
+    const { section = "main" } = (await req.json().catch(() => ({}))) as { section?: "main" | number };
+    const { course, topic, scope } = findScope(await read({ courseId }), courseId, topicId, scopeId);
 
-    const videos = await findVideos(course, scope);
-    // null = no API key or lookup failed: don't save, so it's retried once a key is set.
-    if (videos) {
+    const followUp = section !== "main";
+    const index = followUp ? Number(section) : -1;
+    if (followUp && !(Number.isInteger(index) && index >= 0 && index < scope.more.length))
+      return Response.json({ error: "No such section." }, { status: 400 });
+    const saved = followUp ? scope.watchMore?.[index] : scope.watch;
+    if (saved) return Response.json({ configured: true, watch: saved });
+
+    const text = followUp ? scope.more[index] : scope.explanation;
+    const watch = await findSectionVideos(course, topic, scope, text, followUp);
+    // null = no API key, or YouTube/quota failed: don't save, so it's retried later.
+    if (watch) {
       await mutate(
         (db) => {
-          findScope(db, courseId, topicId, scopeId).scope.videos = videos;
+          const { scope } = findScope(db, courseId, topicId, scopeId);
+          if (followUp) (scope.watchMore ??= {})[index] = watch;
+          else scope.watch = watch;
         },
         { courseId },
       );
     }
-    return Response.json({ videos: videos ?? [] });
+    return Response.json({ configured: youtubeConfigured(), watch });
   } catch (e) {
     return errorResponse(e);
   }

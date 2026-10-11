@@ -121,7 +121,16 @@ export function AttachmentPreviews({ items, onRemove }: { items: Attachment[]; o
 }
 
 /** Images attached to a sent question: storage paths, or local previews while sending. */
-export function ThreadImages({ paths, previews }: { paths?: string[]; previews?: string[] }) {
+export function ThreadImages({
+  paths,
+  previews,
+  full,
+}: {
+  paths?: string[];
+  previews?: string[];
+  /** Whole images at their own proportions (the notebook, and its printout) instead of small cropped thumbnails. */
+  full?: boolean;
+}) {
   const [urls, setUrls] = useState<Record<string, string>>({});
   const key = (paths ?? []).join("|");
 
@@ -142,14 +151,14 @@ export function ThreadImages({ paths, previews }: { paths?: string[]; previews?:
   const shown = previews ?? (paths ?? []).map((p) => urls[p]);
   if (!shown.length) return null;
   return (
-    <div className="mt-2 flex flex-wrap gap-2">
+    <div className={full ? "mt-3 flex flex-col items-start gap-3" : "mt-2 flex flex-wrap gap-2"}>
       {shown.map((src, i) =>
         src ? (
           <button
             key={i}
             type="button"
             title="Preview"
-            className="block rounded-[6px] cursor-zoom-in"
+            className={`block rounded-[6px] cursor-zoom-in ${full ? "max-w-full break-inside-avoid" : ""}`}
             onClick={(e) => {
               const thumb = e.currentTarget.querySelector("img");
               if (!thumb?.naturalWidth) return;
@@ -163,11 +172,16 @@ export function ThreadImages({ paths, previews }: { paths?: string[]; previews?:
             }}
           >
             {/* eslint-disable-next-line @next/next/no-img-element -- signed private URL */}
-            <img src={src} alt={`Attached image ${i + 1}`} className={`h-20 max-w-[160px] rounded-[6px] border border-line object-cover hover:border-[#cfccc3] ${open?.index === i ? "invisible" : ""}`}
+            <img
+              src={src}
+              alt={`Attached image ${i + 1}`}
+              className={`rounded-[6px] border border-line hover:border-[#cfccc3] ${
+                full ? "h-auto max-h-[520px] w-auto max-w-full object-contain print:max-h-[200mm]" : "h-20 max-w-[160px] object-cover"
+              } ${open?.index === i ? "invisible" : ""}`}
             />
           </button>
         ) : (
-          <div key={i} className="h-20 w-20 animate-pulse rounded-[6px] border border-line bg-[#efede7]" />
+          <div key={i} className={`animate-pulse rounded-[6px] border border-line bg-[#efede7] ${full ? "h-48 w-full max-w-[420px]" : "h-20 w-20"}`} />
         ),
       )}
       {open && <Lightbox src={open.src} alt={open.alt} natural={open.natural} origin={open.origin} onClosed={() => setOpen(null)} />}
@@ -219,7 +233,17 @@ export function useWindowFileDrag() {
 }
 
 /** Drop target shown over the threads panel while files are dragged over the window. */
-export function DropZone({ active, full, onFiles }: { active: boolean; full: boolean; onFiles: (files: FileList) => void }) {
+export function DropZone({
+  active,
+  full,
+  onFiles,
+  hint = "Ask about them in a new thread",
+}: {
+  active: boolean;
+  full: boolean;
+  onFiles: (files: FileList) => void;
+  hint?: string;
+}) {
   const [over, setOver] = useState(false);
   return (
     <div
@@ -258,7 +282,7 @@ export function DropZone({ active, full, onFiles }: { active: boolean; full: boo
         {full ? "Image limit reached" : over ? "Release to attach" : "Drop images here"}
       </div>
       <div className="mt-1 text-[12.5px] text-accent/80">
-        {full ? `Remove one first - up to ${MAX_ATTACHMENTS} per question.` : `Ask about them in a new thread · up to ${MAX_ATTACHMENTS}`}
+        {full ? `Remove one first - up to ${MAX_ATTACHMENTS} at a time.` : `${hint} · up to ${MAX_ATTACHMENTS}`}
       </div>
     </div>
   );

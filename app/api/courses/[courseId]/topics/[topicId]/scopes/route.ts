@@ -9,7 +9,7 @@ import type { Scope } from "@/lib/types";
 const inflight = new Map<string, Promise<void>>();
 
 function hasProgress(scopes: Scope[] | null) {
-  return !!scopes?.some((s) => s.status !== "not_started" || s.threads.length > 0);
+  return !!scopes?.some((s) => s.status !== "not_started" || s.threads.length > 0 || !!s.notes?.length);
 }
 
 export async function POST(req: Request, ctx: RouteContext<"/api/courses/[courseId]/topics/[topicId]/scopes">) {

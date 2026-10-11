@@ -17,7 +17,7 @@ export async function PATCH(req: Request, ctx: RouteContext<"/api/courses/[cours
       if (action === "dismiss" && thread.routing) thread.routing.status = "dismissed";
 
       if (action === "disconnect") {
-        db.connections = db.connections.filter((c) => c.threadId !== threadId);
+        db.connections = db.connections.filter((c) => c.threadId !== threadId || c.via === "reference");
         if (thread.routing) thread.routing.status = "dismissed";
       }
 
@@ -26,7 +26,7 @@ export async function PATCH(req: Request, ctx: RouteContext<"/api/courses/[cours
         const to = course.topics.find((t) => t.id === target);
         if (!to || to.id === topicId) throw new Error("Pick a different topic to connect to.");
         thread.routing = { topicId: to.id, topicTitle: to.title, score: thread.routing?.score ?? 0, status: "connected" };
-        db.connections = db.connections.filter((c) => c.threadId !== threadId);
+        db.connections = db.connections.filter((c) => c.threadId !== threadId || c.via === "reference");
         db.connections.push({
           id: newId("x"),
           courseId,

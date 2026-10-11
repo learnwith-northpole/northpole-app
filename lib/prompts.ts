@@ -1,4 +1,4 @@
-import type { Aptitude, Course, Scope, Source, Topic } from "./types";
+import type { Aptitude, Course, Quote, Ref, Scope, Source, Topic } from "./types";
 
 // Prompts are split into a stable system prefix and a variable suffix (§9.4).
 
@@ -137,6 +137,81 @@ export function wikiPrompt(course: Course, topic: Topic, scope: Scope) {
   return `Course: ${course.subject}. Topic: ${topic.title}. Concept: ${scope.title} - ${scope.brief}`;
 }
 
+// ---------------------------------------------------------------- lesson videos (fast tier)
+
+export const VIDEO_QUERY_SYSTEM = `You write YouTube search queries that find a short explainer video for exactly what a learner just read.
+Return a query of 3-8 words naming the specific idea the text teaches. For a follow-up section, target what that section adds (its worked example, edge case or new angle), not the broad concept again.
+Add the subject area only when the term is ambiguous (e.g. "pooling neural networks", not just "pooling"). No quotes, no channel names, no words like "video" or "best".`;
+
+export const VIDEO_QUERY_SCHEMA = { type: "object", properties: { query: { type: "string" } }, required: ["query"] };
+
+export function videoQueryPrompt(course: Course, topic: Topic, scope: Scope, text: string, followUp: boolean) {
+  return `Course: ${course.subject} (${course.aptitude} level)
+Topic: ${topic.title}
+Concept: ${scope.title} - ${scope.brief}
+${followUp ? "This is a deeper follow-up section. What it covers:" : "The lesson the learner just read:"}
+---
+${text.slice(0, 2500)}
+---`;
+}
+
+export const VIDEO_PICK_SYSTEM = `You choose YouTube videos for a learner who just read a lesson section. Given the section and numbered candidate videos, return the numbers of up to 3 videos that teach the same specific idea at a suitable level, best first.
+Reject videos that are off-topic or only loosely related, about a different meaning of the term, clickbait, news, reactions, music or memes. Prefer clear explainers, lectures and worked examples from educational channels.
+Return an empty list if none genuinely fit - showing no video is better than showing a wrong one.`;
+
+export const VIDEO_PICK_SCHEMA = { type: "object", properties: { picks: { type: "array", items: { type: "integer" } } }, required: ["picks"] };
+
+export function videoPickPrompt(course: Course, scope: Scope, text: string, candidates: string[]) {
+  return `Course: ${course.subject} (${course.aptitude} level). Concept: ${scope.title}.
+Section the learner read:
+---
+${text.slice(0, 1500)}
+---
+Candidates:
+${candidates.join("\n")}`;
+}
+
+// ---------------------------------------------------------------- knowledge links (fast tier)
+
+export const NOTE_LINK_SYSTEM = `You suggest links between a learner's note and other parts of their own learning, like a thoughtful study partner.
+Given the note (and the concept it was written under) and a numbered list of the learner's courses, topics and concepts, return up to 2 items the note genuinely connects to - the same idea, a cause or consequence, a prerequisite, or a direct comparison.
+Prefer the most specific item that fits (a concept over its topic, a topic over its course). Never pick something only because it shares a word. Return an empty list when nothing clearly fits - most notes need no link.
+Each reason is under 12 words and says how they connect.`;
+
+export const NOTE_LINK_SCHEMA = {
+  type: "object",
+  properties: {
+    picks: { type: "array", items: { type: "object", properties: { index: { type: "integer" }, reason: { type: "string" } }, required: ["index", "reason"] } },
+  },
+  required: ["picks"],
+};
+
+export function noteLinkPrompt(where: string, note: string, candidates: string[]) {
+  return `The note was written under: ${where}
+Note:
+---
+${note.slice(0, 1500)}
+---
+The learner's courses, topics and concepts:
+${candidates.join("\n")}`;
+}
+
+export const MAP_LINK_SYSTEM = `You find meaningful connections across a learner's courses for their knowledge map.
+Given numbered topics (course › topic: summary), return only the strongest pairs - the links a good teacher would point out: the same mechanism or principle, a direct cause and effect, or one topic is needed to understand the other.
+Fewer, stronger links are better: return at most 5, and 0-3 is normal. Never connect unrelated subjects to fill the list, never stretch ("both involve ideas"), and skip pairs that only share a word or sit next to each other in the same course.
+Strongly prefer pairs from different courses. Each reason is under 12 words and states the specific connection.`;
+
+export const MAP_LINK_SCHEMA = {
+  type: "object",
+  properties: {
+    pairs: {
+      type: "array",
+      items: { type: "object", properties: { a: { type: "integer" }, b: { type: "integer" }, reason: { type: "string" } }, required: ["a", "b", "reason"] },
+    },
+  },
+  required: ["pairs"],
+};
+
 // ---------------------------------------------------------------- @polaroid image prompts (fast tier)
 
 export const POLAROID_SYSTEM = `You write prompts for a text-to-image model (FLUX) inside NorthPole, a learning tool. The image must help the learner understand what they're studying - accuracy beats prettiness.
@@ -231,7 +306,7 @@ export function explainPrompt(scope: Scope, mode: "start" | "more") {
 
 // ---------------------------------------------------------------- threads (best tier)
 
-export function threadSystem(course: Course, topic: Topic, scope: Scope, related?: { title: string; points: string[] }) {
+export function threadSystem(course: Course, topic: Topic, scope: Scope, related?: { title: string; points: string[] }, references?: string) {
   return `You answer a learner's question inside NorthPole, a structured learning tool. The question belongs to one scope (concept) of one topic.
 Course: ${course.title} (${course.subject})
 ${learnerLine(course)}
@@ -246,6 +321,10 @@ ${[scope.explanation, ...scope.more].join("\n\n") || "(not yet explained - the l
       : related
         ? `\nThe question also touches the topic "${related.title}", which the learner has not studied yet.`
         : ""
+  }${
+    references
+      ? `\nThe learner referenced other parts of their own learning with # (shown in their message as #Topic or #Topic › Concept). Here is what each one covers:\n---\n${references}\n---\nWhen the question connects ideas, make the connection explicit and specific - what carries over, what differs, and why it matters here. You may answer in up to 250 words for these.`
+      : ""
   }
 
 How to answer:
@@ -256,6 +335,24 @@ How to answer:
 - If you are unsure about a specific fact or number, say so rather than inventing one.
 - Math: write formulas in LaTeX - inline as $...$, and larger formulas as $$...$$ on their own lines with no blank lines inside. Write money amounts with an escaped dollar sign, like \\$5.
 - Diagrams: when a picture genuinely makes the idea clearer (a process, flow, cycle, hierarchy, cause-and-effect chain, comparison or timeline), you may include ONE small Mermaid diagram in a fenced \`\`\`mermaid code block. Use flowchart LR/TD, sequenceDiagram, timeline or mindmap. At most 10 nodes, short plain-text labels (no quotes, parentheses or special characters inside labels), no styling or classDef lines. The diagram does not count toward the word limit. If a diagram wouldn't add anything, don't include one.`;
+}
+
+const QUOTE_FROM: Record<Quote["source"], string> = { lesson: "the lesson", answer: "an earlier answer", note: "their own note" };
+
+/** Marks which # references a message made, so the model can tell them apart from the question text. */
+export function withRefs(text: string, refs?: Ref[]) {
+  if (!refs?.length) return text;
+  return `${text}\n\n(References: ${refs.map((r) => `#${r.path.join(" › ")}`).join(", ")})`;
+}
+
+/** A question about a passage the learner selected: the passage (and its paragraph) comes first. */
+export function withQuote(question: string, quote: Quote) {
+  return `The learner selected this passage from ${QUOTE_FROM[quote.source]}:
+"""
+${quote.text}
+"""${quote.context ? `\nIt appears in this paragraph:\n"""\n${quote.context}\n"""` : ""}
+Their question is about that passage specifically - answer about it rather than re-explaining the whole scope:
+${question}`;
 }
 
 // ---------------------------------------------------------------- compact state + recall (fast tier)

@@ -51,6 +51,48 @@ export async function suggestWikiTitles(course: Course, topic: Topic, scope: Sco
   }
 }
 
+/** A specific YouTube search for one lesson section, written from what it teaches. */
+export async function videoQuery(course: Course, topic: Topic, scope: Scope, text: string, followUp: boolean): Promise<string> {
+  const fallback = `${scope.title} ${course.subject} explained`;
+  if (G.demoMode()) return fallback;
+  try {
+    const r = await G.generateJSON<{ query?: string }>("fast", P.VIDEO_QUERY_SYSTEM, P.videoQueryPrompt(course, topic, scope, text, followUp), P.VIDEO_QUERY_SCHEMA);
+    const q = (r.query ?? "").replace(/["“”]/g, "").trim();
+    return q && q.length <= 100 ? q : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+/** Which candidates (by index) fit the section, best first; null when the model couldn't be asked. */
+export async function pickVideos(course: Course, scope: Scope, text: string, candidates: string[]): Promise<number[] | null> {
+  if (G.demoMode()) return null;
+  try {
+    const r = await G.generateJSON<{ picks?: number[] }>("fast", P.VIDEO_PICK_SYSTEM, P.videoPickPrompt(course, scope, text, candidates), P.VIDEO_PICK_SCHEMA);
+    return (r.picks ?? []).filter((n) => Number.isInteger(n) && n >= 0 && n < candidates.length);
+  } catch {
+    return null;
+  }
+}
+
+/** Up to 2 places a note connects to, by candidate index, with why. */
+export async function suggestNoteLinks(where: string, note: string, candidates: string[]): Promise<{ index: number; reason: string }[]> {
+  if (G.demoMode() || !candidates.length) return [];
+  const r = await G.generateJSON<{ picks?: { index: number; reason: string }[] }>("fast", P.NOTE_LINK_SYSTEM, P.noteLinkPrompt(where, note, candidates), P.NOTE_LINK_SCHEMA);
+  return (r.picks ?? [])
+    .filter((p) => Number.isInteger(p.index) && p.index >= 0 && p.index < candidates.length)
+    .map((p) => ({ index: p.index, reason: String(p.reason ?? "").slice(0, 120) }))
+    .slice(0, 2);
+}
+
+/** Pairs of topics (by index) that inform each other, with why. */
+export async function suggestMapLinks(topics: string[]): Promise<{ a: number; b: number; reason: string }[]> {
+  if (G.demoMode() || topics.length < 2) return [];
+  const r = await G.generateJSON<{ pairs?: { a: number; b: number; reason: string }[] }>("fast", P.MAP_LINK_SYSTEM, topics.join("\n"), P.MAP_LINK_SCHEMA);
+  const ok = (n: number) => Number.isInteger(n) && n >= 0 && n < topics.length;
+  return (r.pairs ?? []).filter((p) => ok(p.a) && ok(p.b) && p.a !== p.b).map((p) => ({ ...p, reason: String(p.reason ?? "").slice(0, 120) })).slice(0, 5);
+}
+
 export interface ImagePlan {
   kind: "depiction" | "illustration";
   prompt: string;
@@ -103,6 +145,8 @@ export function streamThreadAnswer(
   related?: { title: string; points: string[] },
   /** Downloaded attachments by storage path; paths not in the map are sent as text only. */
   images?: Map<string, { mime: string; data: string }>,
+  /** What the learner's # references point at (lib/refs.ts). */
+  references?: string,
 ) {
   if (G.demoMode()) {
     const q = thread.messages[thread.messages.length - 1]?.text ?? "";
@@ -110,10 +154,10 @@ export function streamThreadAnswer(
   }
   return G.streamText(
     "best",
-    P.threadSystem(course, topic, scope, related),
+    P.threadSystem(course, topic, scope, related, references),
     thread.messages.map((m) => ({
       role: m.role,
-      text: m.text,
+      text: P.withRefs(m.quote ? P.withQuote(m.text, m.quote) : m.text, m.refs),
       images: m.role === "user" ? m.images?.flatMap((path) => images?.get(path) ?? []) : undefined,
     })),
   );

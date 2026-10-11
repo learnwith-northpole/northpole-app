@@ -65,7 +65,8 @@ async function load(sb: Client, slice: Slice): Promise<Loaded> {
   const connections = slice.cardId
     ? none
     : (slice.courseId
-        ? sb.from("connections").select("id,data").eq("course_id", slice.courseId)
+        ? // A course's own connections, plus # references into it from the learner's other courses.
+          sb.from("connections").select("id,data").or(`course_id.eq.${slice.courseId},data->>toCourseId.eq.${slice.courseId}`)
         : sb.from("connections").select("id,data")
       ).then((r) => r);
 
@@ -235,6 +236,11 @@ export async function saveGeneratedImage(bytes: Buffer, mime: string, courseId: 
 
 export function imagesIn(threads: { messages: { images?: string[] }[] }[]) {
   return threads.flatMap((t) => t.messages.flatMap((m) => m.images ?? []));
+}
+
+/** Every uploaded image in these scopes: thread attachments, polaroids and note images. */
+export function imagesInScopes(scopes: Scope[]) {
+  return [...imagesIn(scopes.flatMap((s) => s.threads)), ...scopes.flatMap((s) => (s.notes ?? []).flatMap((n) => n.images ?? []))];
 }
 
 // ---------------------------------------------------------------- lookups

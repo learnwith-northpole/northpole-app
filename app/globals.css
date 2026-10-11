@@ -294,3 +294,56 @@ body {
     animation: none;
   }
 }
+
+/* Lesson passages a thread or note is about (components/topic/Highlights.ts). */
+::highlight(np-quote) {
+  background-color: rgba(197, 138, 50, 0.12);
+  text-decoration: underline;
+  text-decoration-color: rgba(197, 138, 50, 0.75);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+}
+::highlight(np-quote-flash) {
+  background-color: rgba(197, 138, 50, 0.4);
+}
+
+/* Where a link landed in the notebook: a brief, quiet highlight. */
+.np-flash {
+  animation: np-flash 2.2s ease-out 0.3s backwards;
+}
+@keyframes np-flash {
+  0%,
+  35% {
+    background-color: rgba(221, 232, 225, 0.9);
+    box-shadow: 0 0 0 6px rgba(221, 232, 225, 0.9);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: 0 0 0 6px transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .np-flash {
+    animation-duration: 1ms;
+  }
+}
+
+/* Printing (the course notebook): the page flows instead of scrolling inside panes. */
+@page {
+  size: A4;
+  margin: 18mm 16mm 20mm;
+}
+@media print {
+  html,
+  body {
+    height: auto;
+    background: #fff;
+  }
+  body {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .np-nudge {
+    display: none !important;
+  }
+}

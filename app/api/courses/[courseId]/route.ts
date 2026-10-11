@@ -1,6 +1,6 @@
 import { newId, now } from "@/lib/ids";
 import { refreshEmbeddings } from "@/lib/server";
-import { countDue, deleteEmbeddings, errorResponse, findCourse, imagesIn, mutate, read, removeImages } from "@/lib/store";
+import { countDue, deleteEmbeddings, errorResponse, findCourse, imagesInScopes, mutate, read, removeImages } from "@/lib/store";
 import type { Topic } from "@/lib/types";
 
 export async function GET(_req: Request, ctx: RouteContext<"/api/courses/[courseId]">) {
@@ -50,10 +50,15 @@ export async function PATCH(req: Request, ctx: RouteContext<"/api/courses/[cours
           const kept = new Set(next.map((t) => t.id));
           const removed = course.topics.filter((t) => !kept.has(t.id));
           stale.push(...removed.map((t) => t.id));
-          orphanedImages = imagesIn(removed.flatMap((t) => (t.scopes ?? []).flatMap((s) => s.threads)));
+          orphanedImages = imagesInScopes(removed.flatMap((t) => t.scopes ?? []));
           course.topics = next;
           db.cards = db.cards.filter((c) => kept.has(c.topicId));
-          db.connections = db.connections.filter((c) => kept.has(c.fromTopicId) && kept.has(c.toTopicId));
+          // Only check the end of each connection that's in this course (the other may be in another course).
+          db.connections = db.connections.filter(
+            (c) =>
+              (c.courseId !== courseId || kept.has(c.fromTopicId)) &&
+              ((c.toCourseId ?? c.courseId) !== courseId || c.toTopicId === undefined || kept.has(c.toTopicId)),
+          );
           if (course.lastVisited && !kept.has(course.lastVisited.topicId)) course.lastVisited = null;
         }
         if (patch.activate) course.status = "active";
@@ -82,7 +87,7 @@ export async function DELETE(_req: Request, ctx: RouteContext<"/api/courses/[cou
         db.courses = db.courses.filter((c) => c.id !== courseId);
         db.cards = [];
         db.connections = [];
-        return imagesIn(course.topics.flatMap((t) => (t.scopes ?? []).flatMap((s) => s.threads)));
+        return imagesInScopes(course.topics.flatMap((t) => t.scopes ?? []));
       },
       { courseId },
     );

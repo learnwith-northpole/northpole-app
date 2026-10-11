@@ -1,5 +1,5 @@
 import { streamExplanation, suggestWikiTitles } from "@/lib/ai";
-import { findSources, findVideos } from "@/lib/references";
+import { findSources } from "@/lib/references";
 import { streamResponse } from "@/lib/server";
 import { errorResponse, findScope, mutate, read } from "@/lib/store";
 
@@ -13,14 +13,12 @@ export async function POST(req: Request, ctx: RouteContext<"/api/courses/[course
     if (mode === "more" && !scope.explanation) return Response.json({ error: "Start the scope first." }, { status: 400 });
 
     // Real references first (spec §5.2 accuracy): the model cites these as [n].
-    // Both lookups are best-effort and time-boxed; teaching continues without them.
-    const [sources, videos] =
+    // Best-effort and time-boxed; teaching continues without them. Videos are
+    // looked up per section once its text exists (see ../videos).
+    const sources =
       mode === "start"
-        ? await Promise.all([
-            suggestWikiTitles(course, topic, scope).then((titles) => findSources(course, topic, scope, titles)),
-            findVideos(course, scope),
-          ])
-        : [scope.sources ?? [], null];
+        ? await suggestWikiTitles(course, topic, scope).then((titles) => findSources(course, topic, scope, titles))
+        : (scope.sources ?? []);
 
     return streamResponse(streamExplanation(course, topic, scope, mode, sources), async (text) => {
       await mutate(
@@ -29,7 +27,6 @@ export async function POST(req: Request, ctx: RouteContext<"/api/courses/[course
           if (mode === "start") {
             scope.explanation = text;
             scope.sources = sources;
-            if (videos) scope.videos = videos;
           }
           else scope.more.push(text);
           // Starting a skipped concept un-skips it.

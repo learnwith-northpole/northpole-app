@@ -26,20 +26,26 @@ export function AppShell({
 }) {
   const [open, setOpen] = useState(false);
   const pathname = usePathname();
-  const placeLabel = course?.topics.find((t) => t.id === activeTopicId)?.title ?? (pathname === "/" ? "Dashboard" : course?.title);
+  const placeLabel =
+    course?.topics.find((t) => t.id === activeTopicId)?.title ??
+    ({ "/": "Dashboard", "/notebooks": "Notebooks", "/map": "Knowledge map" } as Record<string, string>)[pathname] ??
+    course?.title;
 
-  // Remember where the learner is, so Review can send them back here.
+  // Remember where the learner is, so Review and the notebook can send them back here.
   useEffect(() => {
-    if (pathname === "/review" || !placeLabel) return;
+    // Review and the notebook offer "← Back", so they don't count as places to go back to.
+    if (pathname === "/review" || pathname.endsWith("/notebook") || !placeLabel) return;
     rememberPlace({ href: pathname + window.location.search, label: placeLabel });
   }, [pathname, placeLabel]);
 
   const sidebar = <Sidebar course={course} activeTopicId={activeTopicId} dueCount={dueCount} />;
 
   return (
-    <div className="flex h-dvh flex-col">
-      <StatusBanner />
-      <div className="flex items-center gap-3 border-b border-line px-4 py-2.5 md:hidden">
+    <div className="flex h-dvh flex-col print:block print:h-auto">
+      <div className="print:hidden">
+        <StatusBanner />
+      </div>
+      <div className="flex items-center gap-3 border-b border-line px-4 py-2.5 md:hidden print:hidden">
         <button
           onClick={() => setOpen(true)}
           data-review-anchor="menu"
@@ -52,8 +58,8 @@ export function AppShell({
         </button>
         <Wordmark />
       </div>
-      <div className="flex min-h-0 flex-1">
-        <aside className="hidden w-60 shrink-0 border-r border-line md:flex md:flex-col">{sidebar}</aside>
+      <div className="flex min-h-0 flex-1 print:block">
+        <aside className="hidden w-60 shrink-0 border-r border-line md:flex md:flex-col print:hidden">{sidebar}</aside>
         {open && (
           <div className="fixed inset-0 z-40 md:hidden">
             <div className="absolute inset-0 bg-ink/20" onClick={() => setOpen(false)} />
@@ -72,11 +78,31 @@ export function AppShell({
   );
 }
 
+function NotebookIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M6 3h11a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z" />
+      <path d="M9 3v18M12 8h3M12 12h3" />
+    </svg>
+  );
+}
+
+function PenIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17v3Z" />
+      <path d="m14.5 7.5 3 3" />
+    </svg>
+  );
+}
+
+const noteCount = (course: Course) => course.topics.reduce((n, t) => n + (t.scopes ?? []).reduce((m, s) => m + (s.notes?.length ?? 0), 0), 0);
+
 function Sidebar({ course, activeTopicId, dueCount }: { course?: Course | null; activeTopicId?: string; dueCount?: number }) {
   const pathname = usePathname();
   const resume = course ? resumePoint(course) : null;
-  const navItem = (href: string, label: string, extra?: React.ReactNode, anchor?: string) => {
-    const active = pathname === href;
+  const navItem = (href: string, label: string, extra?: React.ReactNode, anchor?: string, also?: (path: string) => boolean) => {
+    const active = pathname === href || !!also?.(pathname);
     return (
       <Link
         href={href}
@@ -102,6 +128,8 @@ function Sidebar({ course, activeTopicId, dueCount }: { course?: Course | null; 
           dueCount ? <span className="text-[12px] font-medium tabular-nums text-amber">{dueCount} due</span> : null,
           "sidebar",
         )}
+        {navItem("/notebooks", "Notebooks", null, undefined, (p) => p.endsWith("/notebook"))}
+        {navItem("/map", "Knowledge map")}
       </nav>
 
       {course && (
@@ -143,9 +171,27 @@ function Sidebar({ course, activeTopicId, dueCount }: { course?: Course | null; 
             })}
           </ol>
           {course.status === "active" && (
-            <Link href={`/course/${course.id}/edit`} className="mt-3 block px-2 text-[12.5px] text-muted hover:text-ink">
-              Edit roadmap
-            </Link>
+            <div className="mt-3 flex items-center gap-1 px-1 text-[12.5px]">
+              <Link
+                href={`/course/${course.id}/notebook`}
+                title="Notebook"
+                aria-label={`Notebook${noteCount(course) ? `, ${noteCount(course)} notes` : ""}`}
+                className={`inline-flex h-8 items-center gap-1.5 rounded-[6px] px-2 hover:bg-[#efede7] ${
+                  pathname === `/course/${course.id}/notebook` ? "text-accent" : "text-muted hover:text-ink"
+                }`}
+              >
+                <NotebookIcon />
+                {noteCount(course) > 0 && <span className="font-medium tabular-nums">{noteCount(course)}</span>}
+              </Link>
+              <Link
+                href={`/course/${course.id}/edit`}
+                title="Edit roadmap"
+                aria-label="Edit roadmap"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-[6px] text-muted hover:bg-[#efede7] hover:text-ink"
+              >
+                <PenIcon />
+              </Link>
+            </div>
           )}
           {levelUpState(course) !== "none" && (
             <div className="mx-1 mt-4 rounded-[8px] border border-amber/30 bg-[#f4efe4] px-3 py-2.5">

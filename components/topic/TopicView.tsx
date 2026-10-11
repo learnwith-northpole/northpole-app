@@ -10,8 +10,11 @@ import { Markdown } from "../Markdown";
 import { Button, ErrorNote, Label, Spinner } from "../ui";
 import { useCourse } from "../useCourse";
 import { ScopeTimeline } from "./ScopeTimeline";
+import { LessonVideo } from "./LessonVideo";
 import { References, WikiFigure } from "./References";
-import { ThreadsPanel } from "./ThreadsPanel";
+import { SelectionToolbar } from "./Selection";
+import { useLessonHighlights, type Anchor } from "./Highlights";
+import { ThreadsPanel, type PanelHandle } from "./ThreadsPanel";
 import { track } from "@/lib/analytics";
 
 /**
@@ -43,6 +46,8 @@ export function TopicView({
   const [stream, setStream] = useState<{ scopeId: string; mode: "start" | "more"; text: string; sources?: Source[] } | null>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
   const requested = useRef(false);
+  const panel = useRef<PanelHandle>(null);
+  const lesson = useRef<HTMLElement>(null);
 
   const applyCourse = useCallback((c: Course) => setData((d) => (d ? { ...d, course: c } : d)), [setData]);
 
@@ -83,6 +88,27 @@ export function TopicView({
   }, [picked, scopes, course, initialScopeId, topicId]);
 
   const scope: Scope | undefined = scopes && index !== null ? scopes[index] : undefined;
+
+  // Passages quoted by threads and notes, underlined in the lesson.
+  const anchors = useMemo<Anchor[]>(
+    () =>
+      scope
+        ? [
+            ...scope.threads.flatMap((t) =>
+              t.messages.flatMap((m, i) => (m.quote ? [{ key: `thread:${t.id}:${i}`, kind: "thread" as const, id: t.id, quote: m.quote }] : [])),
+            ),
+            ...(scope.notes ?? []).flatMap((n) => (n.quote ? [{ key: `note:${n.id}`, kind: "note" as const, id: n.id, quote: n.quote }] : [])),
+          ]
+        : [],
+    [scope],
+  );
+  const showInLesson = useLessonHighlights(
+    lesson,
+    anchors,
+    // Re-match once the lesson text settles (not on every streamed chunk).
+    stream ? "streaming" : `${scope?.id}:${scope?.explanation.length}:${scope?.more.length}`,
+    (a) => panel.current?.reveal(a.kind, a.id),
+  );
 
   // Remember where the learner is ("continue where you left off", spec §6).
   useEffect(() => {
@@ -163,7 +189,7 @@ export function TopicView({
   }
 
   const started = !!scope && (!!scope.explanation || stream?.scopeId === scope.id);
-  const canRegenerate = !stream && !!scopes && !scopes.some((s) => s.status !== "not_started" || s.threads.length > 0);
+  const canRegenerate = !stream && !!scopes && !scopes.some((s) => s.status !== "not_started" || s.threads.length > 0 || !!s.notes?.length);
   const lastScope = !!scopes && index === scopes.length - 1;
   const nextTopic = course && topicIndex >= 0 ? course.topics[topicIndex + 1] : undefined;
 
@@ -237,8 +263,8 @@ export function TopicView({
 
             {scope && !generating && started && (
               <>
-                <section className="min-w-0 md:flex-1 md:overflow-y-auto">
-                  <article className="mx-auto max-w-[68ch] px-5 py-8 md:px-10 md:py-10">
+                <section data-lesson-column className="min-w-0 md:flex-1 md:overflow-y-auto">
+                  <article ref={lesson} className="mx-auto max-w-[68ch] px-5 py-8 md:px-10 md:py-10">
                     <Label>
                       Scope {index! + 1} of {scopes!.length}
                       {scope.status === "done" && <span className="ml-2 normal-case tracking-normal text-success">✓ Done</span>}
@@ -246,7 +272,7 @@ export function TopicView({
                     </Label>
                     <h2 className="mt-2 font-serif text-[26px] leading-snug font-semibold">{scope.title}</h2>
 
-                    <div className={`mt-5 ${stream?.mode === "start" ? "caret" : ""}`}>
+                    <div className={`mt-5 ${stream?.mode === "start" ? "caret" : ""}`} data-quote-source={stream?.mode === "start" ? undefined : "lesson"}>
                       <Markdown
                         text={stream?.mode === "start" ? stream.text : scope.explanation}
                         streaming={stream?.mode === "start"}
@@ -254,11 +280,19 @@ export function TopicView({
                       />
                     </div>
                     {!stream && <WikiFigure scope={scope} />}
+                    {/* A video for what the first lesson taught. */}
+                    {stream?.mode !== "start" && scope.explanation && (
+                      <LessonVideo key={`${scope.id}:main`} course={course} topic={topic} scope={scope} section="main" />
+                    )}
 
                     {scope.more.map((m, i) => (
                       <div key={i} className="mt-8 border-t border-line pt-6">
                         <Label className="mb-3">Deeper</Label>
-                        <Markdown text={m} citations={scope.sources} />
+                        <div data-quote-source="lesson">
+                          <Markdown text={m} citations={scope.sources} />
+                        </div>
+                        {/* ...and one for what each deeper section adds. */}
+                        <LessonVideo key={`${scope.id}:${i}`} course={course} topic={topic} scope={scope} section={i} />
                       </div>
                     ))}
                     {stream?.mode === "more" && (
@@ -289,7 +323,7 @@ export function TopicView({
                       </div>
                     )}
 
-                    {!stream && scope.explanation && <References key={scope.id} course={course} topic={topic} scope={scope} />}
+                    {!stream && scope.explanation && <References scope={scope} />}
                   </article>
                 </section>
                 <aside className="flex min-h-[420px] flex-col border-t border-line bg-[#fbfaf7] md:min-h-0 md:w-[380px] md:shrink-0 md:border-t-0 md:border-l lg:w-[420px]">
@@ -301,8 +335,11 @@ export function TopicView({
                     connections={data!.connections}
                     focusThreadId={scope.id === initialScopeId ? focusThreadId : undefined}
                     onChanged={reload}
+                    handle={panel}
+                    onShowInLesson={showInLesson}
                   />
                 </aside>
+                <SelectionToolbar onPick={(quote, mode, trimmed) => panel.current?.attach(quote, mode, trimmed)} />
               </>
             )}
           </div>
